@@ -13,7 +13,7 @@ struct DesktopPreferences: View {
     @ObservedObject private var quickSearch = QuickSearchController.shared
     @State private var login = SMAppService.mainApp.status
     @State private var error = ""
-    @State private var automatic = UpdateService.shared.automatic
+    @ObservedObject private var updates = UpdateService.shared
 
     var body: some View {
         Form {
@@ -73,10 +73,18 @@ struct DesktopPreferences: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("应用更新") {
-                if UpdateService.shared.available {
-                    Toggle("自动检查并下载签名更新", isOn: $automatic)
-                        .onChange(of: automatic) { UpdateService.shared.automatic = automatic }
-                    Button("立即检查更新…") { UpdateService.shared.check() }
+                if updates.available {
+                    Toggle("自动检查新版本", isOn: Binding(
+                        get: { updates.automatic }, set: updates.setAutomatic
+                    ))
+                    Toggle("自动下载并安装更新", isOn: Binding(
+                        get: { updates.downloads }, set: updates.setDownloads
+                    ))
+                    .disabled(!updates.automatic)
+                    Button("立即检查更新…") { updates.check() }
+                        .disabled(!updates.canCheck)
+                    Text("通过 GitHub Releases 获取并验证更新。关闭自动检查后仍可手动更新。")
+                        .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("本地构建未配置签名更新源，不会联网检查版本。").foregroundStyle(.secondary)
                 }

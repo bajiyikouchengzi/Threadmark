@@ -62,18 +62,6 @@ Threadmark/build/price-snapshot model_prices_and_context_window.json \
 
 快照的时间戳应对应实际源文件版本。更新时一起检查上游许可、模型匹配测试、文档中的版本链接和条目数。
 
-## 签名更新版（可选）
+## 发布
 
-默认构建不下载更新框架，也不绑定任何 GitHub 仓库。发布时按 [Sparkle 官方说明](https://sparkle-project.org/documentation/) 准备 EdDSA 密钥及 HTTPS appcast。仅在构建环境中提供以下变量，不要提交私钥：
-
-- `THREADMARK_FEED_URL`：正式 appcast.xml 地址。
-- `THREADMARK_PUBLIC_KEY`：Sparkle 的 Base64 **公钥**。
-- `THREADMARK_SIGN_IDENTITY`：用于分发的 Developer ID Application 签名身份。
-
-运行 `./scripts/build.sh Release`。脚本按固定校验值引入 Sparkle 2.11.1，输出在 `Threadmark/build/distribution/Build/Products/Release/`。每次发布递增 CFBundleVersion，完成签名、公证和打包，再用 `Threadmark/build/SparkleSDK/bin/generate_appcast` 生成签名更新描述并发布。更新版在「设置 → 通用」提供手动检查及可选自动检查和下载。真实发布前请用两个不同构建号验证升级。
-
-## 发布检查
-
-- 更新 [Info.plist](../Threadmark/Threadmark/Info.plist)、[project.yml](../Threadmark/project.yml) 的版本和构建号，以及 [CHANGELOG](../CHANGELOG.md)。
-- 从干净工作树运行测试和 Release 构建。普通构建采用本地签名，不代表已公证。
-- 分发前复核嵌入框架和第三方许可。仅上传经过确认的发布产物，不上传构建目录、私钥、调试日志或用户数据。
+[发布流程与密钥管理](RELEASING.md) 说明了如何通过版本标签自动构建通用 DMG、验证 Sparkle 更新签名、发布 GitHub Release，以及如何在本机复现。默认源码构建不包含 Sparkle。

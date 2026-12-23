@@ -4,6 +4,7 @@ import UserNotifications
 
 @main
 struct ThreadmarkApp: App {
+    @ObservedObject private var updates = UpdateService.shared
     @StateObject private var settingsStore: SettingsStore
     @StateObject private var appState: AppState
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -25,6 +26,12 @@ struct ThreadmarkApp: App {
         .defaultSize(width: 1230, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) {
+                if updates.available {
+                    Button("检查更新…") { updates.check() }
+                        .disabled(!updates.canCheck)
+                }
+            }
             CommandMenu("会话") {
                 Button("快速搜索…") { QuickSearchController.shared.toggle() }
                     .keyboardShortcut("k", modifiers: .command)

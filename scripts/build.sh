@@ -16,6 +16,13 @@ fi
 # 普通源码构建保持离线；只有显式提供发布配置时才引入签名更新框架。
 SPEC="project.yml"
 OPTIONS=()
+if [[ -n "${THREADMARK_VERSION:-}" || -n "${THREADMARK_BUILD:-}" ]]; then
+  if [[ ! "${THREADMARK_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "${THREADMARK_BUILD:-}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "发布版本号或构建号无效。" >&2
+    exit 1
+  fi
+  OPTIONS+=("MARKETING_VERSION=$THREADMARK_VERSION" "CURRENT_PROJECT_VERSION=$THREADMARK_BUILD")
+fi
 if [[ -n "${THREADMARK_FEED_URL:-}" || -n "${THREADMARK_PUBLIC_KEY:-}" ]]; then
   if [[ "${THREADMARK_FEED_URL:-}" != https://* || -z "${THREADMARK_PUBLIC_KEY:-}" ]]; then
     echo "请同时设置 HTTPS 更新地址及 Sparkle 公钥。" >&2
@@ -37,6 +44,10 @@ if [[ -n "${THREADMARK_FEED_URL:-}" || -n "${THREADMARK_PUBLIC_KEY:-}" ]]; then
   OPTIONS+=("THREADMARK_FEED_URL=$THREADMARK_FEED_URL" "THREADMARK_PUBLIC_KEY=$THREADMARK_PUBLIC_KEY")
   if [[ -n "${THREADMARK_SIGN_IDENTITY:-}" ]]; then
     OPTIONS+=("CODE_SIGN_IDENTITY=$THREADMARK_SIGN_IDENTITY")
+  else
+    # 本地签名没有 Team ID，启用团队库验证会导致 dyld 拒绝加载 Sparkle。
+    # 指定 Developer ID 的分发包仍使用 project.yml 中的 Hardened Runtime。
+    OPTIONS+=("ENABLE_HARDENED_RUNTIME=NO")
   fi
 fi
 

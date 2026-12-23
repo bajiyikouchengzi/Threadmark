@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+# 同一时间只允许一个正式版修改 latest 和 Sparkle 更新源。
+concurrency:
+  group: threadmark-stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.event.deleted == false
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag and release order
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          previous="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')"
+          python3 scripts/release-version.py "$GITHUB_REF_NAME" \
+            --run-number "$GITHUB_RUN_NUMBER" --previous "$previous" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        run: brew install xcodegen zstd
+
+      - name: Run isolated tests
+        run: ./scripts/test.sh
+
+      - name: Build universal app with Sparkle
+        run: |
+          set -euo pipefail
+          export THREADMARK_FEED_URL="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml"
+          export THREADMARK_PUBLIC_KEY="$(cat Threadmark/sparkle.pub)"
+          ./scripts/build.sh Release
+
+      - name: Package and verify DMG
+        run: ./scripts/package-dmg.sh
+
+      - name: Sign and verify Sparkle feed and disk image
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: ./scripts/sign-release.sh
+
+      - name: Publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "Threadmark/build/releases/$THREADMARK_VERSION"
+          image="Threadmark-$THREADMARK_VERSION.dmg"
+          shasum -a 256 -c "$image.sha256"
+          gh release create "$GITHUB_REF_NAME" "$image" "$image.sha256" appcast.xml \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Threadmark $GITHUB_REF_NAME" --generate-notes \
+            --notes "下载 **$image**，打开镜像后将 Threadmark 拖入 Applications。支持 macOS 14+（Apple Silicon 和 Intel）。
+
+          应用采用本地签名，尚未经过 Apple Developer ID 签名和公证。首次打开时如果系统提示无法验证开发者，请先确认来自本仓库并核对同名 .sha256 文件，再到「系统设置 → 隐私与安全性 → 安全性」为 Threadmark 选择「仍要打开」。[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
+
+          从旧源码版升级请手动安装一次。此后可在「Threadmark → 检查更新…」获取 Sparkle 签名更新；appcast.xml 是应用读取的更新清单。"

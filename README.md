@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/bajiyikouchengzi/Threadmark/releases/latest">下载 DMG</a> ·
   <a href="docs/PRODUCT.md">使用指南</a> ·
   <a href="docs/PRICING.md">计费规则</a> ·
   <a href="docs/PRIVACY.md">隐私与数据</a> ·
@@ -29,9 +30,30 @@ Threadmark 是一款原生 macOS 会话管理工具，把 **Claude Code / Deskto
 
 ![会话库：按项目和来源筛选，在右侧阅读 Markdown 对话及代码](docs/images/library.png)
 
+## 下载安装
+
+**[下载最新版本 · GitHub Releases](https://github.com/bajiyikouchengzi/Threadmark/releases/latest)** ｜ macOS 14+，同一份 DMG 支持 Apple Silicon 和 Intel。
+
+1. 从最新 Release 下载 `Threadmark-版本号.dmg`，打开后将 **Threadmark** 拖入「应用程序」。不要直接在磁盘镜像里长期运行。
+2. 从「应用程序」启动。当前版本采用本地签名，**未经过 Apple Developer ID 签名和公证**。若提示无法验证开发者，确认下载来源及校验值后，前往「系统设置 → 隐私与安全性 → 安全性」，为 Threadmark 选择「仍要打开」。该选项在首次尝试打开后约一小时内可用。[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
+3. 发布版默认自动检查更新，发现新版本时提示。也可从「Threadmark → 检查更新…」手动检查，或在「设置 → 通用 → 应用更新」开启自动下载安装。**旧源码构建需要先手动安装一版 DMG。**
+
+<details>
+<summary>如何核对下载文件？</summary>
+
+下载同一 Release 中的 DMG 和同名 `.dmg.sha256`，在下载目录运行以下命令（以 v0.3.0 为例）：
+
+```bash
+shasum -a 256 -c Threadmark-0.3.0.dmg.sha256
+```
+
+应显示 `OK`。若校验失败或系统报告恶意软件，请停止安装。`appcast.xml` 供 Sparkle 读取，不需要手动安装。
+
+</details>
+
 ## 从源码运行
 
-目前提供源码构建，尚未发布公证安装包。运行需要 **macOS 14+**。构建请安装完整 Xcode（推荐 26 或更新版本）、[Homebrew](https://brew.sh/) 和 Git。
+仅开发者需要完整 Xcode（推荐 26 或更新版本）、[Homebrew](https://brew.sh/) 和 Git。
 
 ```bash
 git clone https://github.com/bajiyikouchengzi/Threadmark.git
@@ -41,7 +63,7 @@ brew install xcodegen zstd
 open "Threadmark/build/Build/Products/Release/Threadmark.app"
 ```
 
-XcodeGen 用来生成工程；zstd 用于读取压缩的 Codex 会话，其他来源不依赖它。首次启动会自动扫描默认路径。在「设置 → 数据源」核对目录、关闭不需要的来源，然后点击「重新扫描」。
+XcodeGen 用来生成工程。读取压缩的 Codex 会话需要额外安装 zstd（包括 DMG 版），其他来源不依赖它。首次启动会自动扫描默认路径。在「设置 → 数据源」核对目录、关闭不需要的来源，然后点击「重新扫描」。
 
 ## 找到、读懂、继续
 
@@ -80,7 +102,7 @@ in:assistant regex:yes -- HTTP\s+5[0-9]{2}
 - **Claude**：支持重命名、归档和移入应用内回收站。移入回收站会移动真实会话文件，默认保留 14 天。批量处理前请先备份。
 - **其他四个平台**：只读访问来源文件。收藏、标签、备注和阅读位置保存在 Threadmark 本机数据中。
 - **全文索引和导出**：可见正文默认写入本机 SQLite；ZIP 可能包含原始日志。分享前请检查项目路径、代码及敏感信息。
-- **网络**：手动更新单价时下载公开的 LiteLLM 价格表。可选的签名更新构建另有独立配置。
+- **网络**：手动更新单价时下载公开的 LiteLLM 价格表。DMG 版默认向 GitHub Releases 检查应用更新，可在设置中关闭。普通源码构建不启用更新组件。
 
 Threadmark 是独立项目，不隶属于上述平台。它只能展示本机存在且可解析的记录，不能恢复仅保存在云端的对话。详见[读取路径、写入范围与恢复说明](docs/PRIVACY.md)。
 
