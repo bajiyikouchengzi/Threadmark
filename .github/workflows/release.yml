@@ -38,6 +38,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Install verified build tools
+        run: ./scripts/setup-ci.sh
+
       - name: Validate tag and release order
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,9 +58,6 @@ jobs:
             --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')"
           python3 scripts/release-version.py "$RELEASE_TAG" \
             --run-number "$GITHUB_RUN_NUMBER" --previous "$previous" >> "$GITHUB_ENV"
-
-      - name: Install build tools
-        run: brew install xcodegen zstd
 
       - name: Run isolated tests
         run: ./scripts/test.sh

@@ -17,8 +17,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install build tools
-        run: brew install xcodegen zstd
+      - name: Install verified build tools
+        run: ./scripts/setup-ci.sh
       - name: Run isolated tests
         run: ./scripts/test.sh
       - name: Build Release
