@@ -41,10 +41,10 @@ Threadmark 是一款原生 macOS 会话管理工具，把 **Claude Code / Deskto
 <details>
 <summary>如何核对下载文件？</summary>
 
-下载同一 Release 中的 DMG 和同名 `.dmg.sha256`，在下载目录运行以下命令（以 v0.3.0 为例）：
+下载同一 Release 中的 DMG 和同名 `.dmg.sha256`，在下载目录运行以下命令（以 v0.4.0 为例）：
 
 ```bash
-shasum -a 256 -c Threadmark-0.3.0.dmg.sha256
+shasum -a 256 -c Threadmark-0.4.0.dmg.sha256
 ```
 
 应显示 `OK`。若校验失败或系统报告恶意软件，请停止安装。`appcast.xml` 供 Sparkle 读取，不需要手动安装。
@@ -99,8 +99,8 @@ in:assistant regex:yes -- HTTP\s+5[0-9]{2}
 
 ## 数据边界
 
-- **Claude**：支持重命名、归档和移入应用内回收站。移入回收站会移动真实会话文件，默认保留 14 天。批量处理前请先备份。
-- **其他四个平台**：只读访问来源文件。收藏、标签、备注和阅读位置保存在 Threadmark 本机数据中。
+- **整理与隐藏**：五个平台都可在本机整理及隐藏会话。Codex、Grok、OpenCode 和 Antigravity 的改名、归档默认不写回，单独选择「写入…」才会尝试同步支持的字段。
+- **移入回收站**：在已适配的存储结构上，会移动真实会话文件或移除对应数据库行。请先退出原客户端并备份。Claude 新备份默认保留 14 天；旧版备份和其他平台的备份仅手动清理。遇到冲突或未支持的格式时请改用隐藏。[管理能力与限制](docs/PRIVACY.md#写入删除与恢复)
 - **全文索引和导出**：可见正文默认写入本机 SQLite；ZIP 可能包含原始日志。分享前请检查项目路径、代码及敏感信息。
 - **网络**：手动更新单价时下载公开的 LiteLLM 价格表。DMG 版默认向 GitHub Releases 检查应用更新，可在设置中关闭。普通源码构建不启用更新组件。
 

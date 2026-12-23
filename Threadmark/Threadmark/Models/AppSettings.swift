@@ -310,7 +310,16 @@ enum PathDetector {
 }
 
 enum AppPaths {
+    // 即使开发者直接在 Xcode 运行宿主测试，也不加载用户的索引、偏好或回收站。
+    static let testing = NSClassFromString("XCTestCase") != nil
+    private static let testRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ThreadmarkFixtures-" + UUID().uuidString, isDirectory: true)
+
     static var supportRoot: URL {
+        if testing {
+            try? FileManager.default.createDirectory(at: testRoot, withIntermediateDirectories: true)
+            return testRoot
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         // Keep the original folder so existing indexes, overlays, and trash survive the rename.
         let dir = base.appendingPathComponent("ClaudeSessionManager", isDirectory: true)
@@ -336,7 +345,18 @@ final class SettingsStore: ObservableObject {
     }
 
     init() {
-        if let data = try? Data(contentsOf: AppPaths.settingsURL),
+        if AppPaths.testing {
+            var fixture = AppSettings.detectDefaults()
+            fixture.claudeConfigDir = AppPaths.supportRoot.path
+            fixture.claudeDesktopSupportDir = AppPaths.supportRoot.path
+            fixture.scanBothDesktopVariants = false
+            fixture.scanCodex = false
+            fixture.scanGrok = false
+            fixture.scanOpenCode = false
+            fixture.scanAntigravity = false
+            fixture.watchForChanges = false
+            settings = fixture
+        } else if let data = try? Data(contentsOf: AppPaths.settingsURL),
            let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
             settings = decoded
         } else {

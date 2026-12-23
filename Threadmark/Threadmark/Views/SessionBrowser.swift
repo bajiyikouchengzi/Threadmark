@@ -8,7 +8,8 @@ struct SessionBrowser<RowMenu: View>: View {
     @State private var showErrors = false
     @State private var saving = false
     @State private var savedName = ""
-    @State private var purgeTarget: TrashedSession?
+    @State private var purgeTargets: [TrashedSession] = []
+    @State private var restoreTarget: TrashedSession?
     @State private var confirmPurge = false
 
     let sessions: [SessionRecord]
@@ -61,21 +62,20 @@ struct SessionBrowser<RowMenu: View>: View {
                 appState.rememberSearch()
             }
         }
-        .confirmationDialog(
-            purgeTarget == nil ? "清空回收站？" : "永久删除此会话？",
-            isPresented: $confirmPurge,
-            titleVisibility: .visible
-        ) {
-            Button("永久删除", role: .destructive) {
-                if let item = purgeTarget {
-                    appState.purgeTrash(id: item.id)
-                } else {
-                    appState.emptyTrash()
-                }
-            }
+        .confirmationDialog("永久删除 \(purgeTargets.count) 份会话备份？", isPresented: $confirmPurge, titleVisibility: .visible) {
+            Button("永久删除", role: .destructive) { appState.purgeTrash(purgeTargets) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("此操作无法撤销。")
+            Text("删除后无法再通过 Threadmark 恢复。不会删除原路径上的新文件。")
+        }
+        .alert("恢复到原客户端？", isPresented: Binding(
+            get: { restoreTarget != nil },
+            set: { if !$0 { restoreTarget = nil } }
+        ), presenting: restoreTarget) { item in
+            Button("取消", role: .cancel) {}
+            Button("已退出客户端，恢复") { appState.restoreFromTrash(id: item.id) }
+        } message: { item in
+            Text("\(item.original.provider.label) · \(item.original.displayTitle)\n将恢复原文件或会话数据库记录。请先退出客户端，发生冲突会保留备份。")
         }
     }
 
@@ -347,28 +347,38 @@ struct SessionBrowser<RowMenu: View>: View {
     @ViewBuilder
     private var trashList: some View {
         if appState.trashed.isEmpty {
-            EmptyPane(symbol: "trash", title: "回收站为空", message: "移入回收站的 Claude 会话会出现在这里。")
+            EmptyPane(symbol: "trash", title: "回收站为空", message: "移入回收站的会话会出现在这里。")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(appState.trashed) { item in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(item.original.displayTitle).font(.headline).lineLimit(2)
+                            HStack {
+                                ProviderMark(provider: item.original.provider)
+                                Text(item.original.displayTitle).font(.headline).lineLimit(2)
+                            }
+                            if item.managed?.pending == true {
+                                Text("操作中断 · 已保护备份，请在 Finder 检查").foregroundStyle(.orange)
+                            }
                             Text(item.original.cwd ?? item.id)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             HStack {
                                 Text("删除于 \(item.trashedAt.formatted(date: .abbreviated, time: .omitted))")
                                 Spacer()
-                                Button("恢复") { appState.restoreFromTrash(id: item.id) }
+                                Button("恢复") { restoreTarget = item }
                                 IconControl("永久删除", "trash", tint: .red) { requestPurge(item) }
                             }
+                            .disabled(item.managed?.pending == true)
                         }
                         .font(.caption)
                         .contextMenu {
-                            Button("恢复") { appState.restoreFromTrash(id: item.id) }
+                            Button("恢复") { restoreTarget = item }
+                                .disabled(item.managed?.pending == true)
+                            Button("在 Finder 查看备份") { NSWorkspace.shared.open(item.trashDirectory) }
                             Button("永久删除…", role: .destructive) { requestPurge(item) }
+                                .disabled(item.managed?.pending == true)
                         }
                         Divider()
                     }
@@ -379,7 +389,7 @@ struct SessionBrowser<RowMenu: View>: View {
     }
 
     private func requestPurge(_ item: TrashedSession?) {
-        purgeTarget = item
+        purgeTargets = item.map { [$0] } ?? appState.trashed
         confirmPurge = true
     }
 

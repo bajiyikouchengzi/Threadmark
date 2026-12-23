@@ -84,6 +84,7 @@ enum TranscriptText {
         var createdAt: Date?
         var title: String?
         var messageCount: Int = 0
+        var isSubagent = false
     }
 
     static func inspectCodex(url: URL, maxBytes: Int) -> CodexInspection {
@@ -94,6 +95,9 @@ enum TranscriptText {
             let payload = object["payload"] as? [String: Any] ?? object
             if type == "session_meta" {
                 info.nativeID = (payload["session_id"] as? String) ?? (payload["id"] as? String) ?? info.nativeID
+                if let source = payload["source"] as? [String: Any], source["subagent"] != nil {
+                    info.isSubagent = true
+                }
                 if info.cwd == nil { info.cwd = payload["cwd"] as? String }
                 if info.createdAt == nil { info.createdAt = SessionScanner.parseTimestamp(payload["timestamp"]) }
             } else if type == "turn_context" {

@@ -89,6 +89,26 @@ enum ForeignSessionScanner {
                 merge(record, into: &byID)
             }
         }
+        // Codex 的自定义标题保存在追加式索引中。只为实际存在的 rollout 取最后一个标题，
+        // 不直接改写共享索引，也不让孤立索引行重新生成已移走的会话。
+        let index = home.appendingPathComponent("session_index.jsonl")
+        if fm.fileExists(atPath: index.path) {
+            let names: [String: String] = cache.header(index) {
+                var result: [String: String] = [:]
+                guard let data = try? Data(contentsOf: index, options: .mappedIfSafe) else { return result }
+                for line in data.split(separator: 10) {
+                    guard let row = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                          let id = row["id"] as? String, let name = row["thread_name"] as? String else { continue }
+                    result[id] = name
+                }
+                return result
+            }
+            for (id, title) in names where !title.isEmpty {
+                let key = SessionProvider.codex.storageID(id)
+                byID[key]?.title = title
+                byID[key]?.titleSource = "session_index"
+            }
+        }
         return (Array(byID.values), errors)
     }
 

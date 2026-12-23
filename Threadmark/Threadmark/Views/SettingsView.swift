@@ -93,7 +93,7 @@ struct SettingsView: View {
                 .font(.callout)
         }
 
-        group("只读来源", symbol: "lock") {
+        group("其他来源", symbol: "externaldrive") {
             pathRow(
                 .codex,
                 path: $settingsStore.settings.codexHome,
@@ -174,7 +174,7 @@ struct SettingsView: View {
                     Text("\(settingsStore.settings.trashRetentionDays) 天").monospacedDigit()
                 }
             }
-            hint("仅 Claude 会话可以移入回收站。启动应用时会清理超过保留期限的会话，清理后无法恢复。")
+            hint("仅 Claude 新备份按此期限自动清理。旧版备份和其他平台的备份只手动清理，永久删除后无法恢复。")
         }
     }
 

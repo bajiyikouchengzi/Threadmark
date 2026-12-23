@@ -133,7 +133,7 @@ enum SessionScanner {
             }
         }
 
-        progress?(ScanProgress(phase: "扫描其他只读数据源", current: 0, total: 0))
+        progress?(ScanProgress(phase: "扫描其他数据源", current: 0, total: 0))
         let bytes = settings.indexEntireConversation ? Int.max : settings.fullTextMaxBytesPerSession
         let foreign = ForeignSessionScanner.load(
             settings: settings,

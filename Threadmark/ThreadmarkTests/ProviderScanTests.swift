@@ -187,6 +187,10 @@ final class ProviderScanTests: XCTestCase {
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: transcript.path))
         XCTAssertTrue(service.list().isEmpty)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+            ofItemAtPath: transcript.path
+        )
         session.provider = .claude
         _ = try service.moveToTrash(session)
         XCTAssertFalse(FileManager.default.fileExists(atPath: transcript.path))

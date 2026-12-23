@@ -89,6 +89,12 @@ final class SafetyTests: XCTestCase {
         let transcript = sourceDir.appendingPathComponent("\(id).jsonl")
         try "{\"title\":\"test\"}".write(to: meta, atomically: true, encoding: .utf8)
         try "{\"type\":\"user\"}\n".write(to: transcript, atomically: true, encoding: .utf8)
+        for file in [meta, transcript] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                ofItemAtPath: file.path
+            )
+        }
         return (meta, transcript)
     }
 

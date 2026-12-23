@@ -9,12 +9,11 @@ struct MainWindowView: View {
     @State private var editing: SessionRecord?
     @State private var renameText: String = ""
     @State private var showRename = false
-    @State private var confirmTrash = false
-    @State private var confirmActiveTrash = false
-    @State private var pendingTrashIDs: [String] = []
-    @State private var confirmProjectTrash = false
-    @State private var confirmActiveProjectTrash = false
-    @State private var pendingProject: ProjectGroup?
+    @State private var renaming: SessionRecord?
+    @State private var trashRequest: TrashRequest?
+    @State private var syncTarget: SessionRecord?
+    @State private var syncChange: SourceChange = .archive(false)
+    @State private var confirmSync = false
 
     @State private var sidebarWidth: CGFloat = 228
     @State private var listWidth: CGFloat = 356
@@ -85,91 +84,45 @@ struct MainWindowView: View {
             TextField("标题", text: $renameText)
             Button("取消", role: .cancel) {}
             Button("保存") {
-                if let id = appState.selectedID {
-                    appState.rename(sessionID: id, to: renameText)
+                if let renaming {
+                    appState.rename(sessionID: renaming.id, to: renameText)
                 }
             }
         } message: {
-            Text("将同时写回 Desktop 元数据（若存在）与本地覆盖层。")
+            Text(renaming?.canEditSource == true ? "同时更新可用的 Claude Desktop 元数据。" : "仅在 Threadmark 中生效，不改写来源标题。")
         }
-        .confirmationDialog(
-            "移入回收站？",
-            isPresented: $confirmTrash,
-            titleVisibility: .visible
-        ) {
-            Button(activeCount(in: pendingTrashIDs) > 0 ? "仅删除非活跃会话" : "移入回收站", role: .destructive) {
-                appState.moveToTrash(ids: pendingTrashIDs)
-                pendingTrashIDs = []
-            }
-            if activeCount(in: pendingTrashIDs) > 0 {
-                Button("继续确认删除活跃会话…", role: .destructive) {
-                    DispatchQueue.main.async { confirmActiveTrash = true }
-                }
-            }
-            Button("取消", role: .cancel) {
-                pendingTrashIDs = []
-            }
-        } message: {
-            let size = pendingTrashIDs
-                .compactMap { id in appState.sessions.first { $0.id == id }?.byteSize }
-                .reduce(Int64(0), +)
-            let active = activeCount(in: pendingTrashIDs)
-            Text("将处理 \(pendingTrashIDs.count) 个会话（约 \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))）。\(active > 0 ? "其中 \(active) 个在最近 2 分钟内仍有活动，默认会跳过。" : "")可在 \(settingsStore.settings.trashRetentionDays) 天内恢复。")
+        .alert("同步到原客户端？", isPresented: $confirmSync, presenting: syncTarget) { target in
+            Button("取消", role: .cancel) {}
+            Button("已退出客户端，同步") { appState.sync(syncChange, to: target) }
+        } message: { target in
+            Text("\(target.provider.label) · \(target.displayTitle)\n\(syncChange.description)。这会修改原客户端的本地记录。请先退出客户端并备份重要会话。")
         }
-        .confirmationDialog(
-            "确认删除活跃会话？",
-            isPresented: $confirmActiveTrash,
-            titleVisibility: .visible
-        ) {
-            Button("仍然移入回收站", role: .destructive) {
-                appState.moveToTrash(ids: pendingTrashIDs, allowRecentlyActive: true)
-                pendingTrashIDs = []
-            }
-            Button("取消", role: .cancel) { pendingTrashIDs = [] }
-        } message: {
-            Text("有 \(activeCount(in: pendingTrashIDs)) 个会话可能仍被 Claude 写入。强制移动可能中断当前会话，请确认 Claude 已停止使用这些会话。")
+        .sheet(item: $trashRequest) { request in
+            TrashReview(request: request)
         }
-        .confirmationDialog(
-            projectTrashTitle,
-            isPresented: $confirmProjectTrash,
-            titleVisibility: .visible
-        ) {
-            Button(projectActiveCount > 0 ? "仅删除非活跃会话" : "删除该项目全部会话", role: .destructive) {
-                if let project = pendingProject {
-                    appState.moveProjectToTrash(projectID: project.id)
+        .sheet(isPresented: Binding(
+            get: { appState.managementReport != nil },
+            set: { if !$0 { appState.managementReport = nil } }
+        )) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("会话管理结果").font(.title2.bold())
+                ScrollView {
+                    Text(appState.managementReport ?? "").textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                pendingProject = nil
+                .frame(maxHeight: 220)
+                Button("完成") { appState.managementReport = nil }.keyboardShortcut(.defaultAction)
             }
-            if projectActiveCount > 0 {
-                Button("继续确认删除活跃会话…", role: .destructive) {
-                    DispatchQueue.main.async { confirmActiveProjectTrash = true }
-                }
-            }
-            Button("取消", role: .cancel) {
-                pendingProject = nil
-            }
-        } message: {
-            if let project = pendingProject {
-                let editable = appState.editableSessions(inProject: project.id)
-                let count = editable.count
-                let size = editable.reduce(Int64(0)) { $0 + $1.byteSize }
-                Text("项目「\(project.name)」有 \(count) 个 Claude 会话可删除（约 \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))）。\(projectActiveCount > 0 ? "其中 \(projectActiveCount) 个最近仍有活动，默认会跳过。" : "")其他来源的会话保持只读。只处理 \(PathDetector.abbreviate(project.path)) 下的会话，不会删除项目源码。")
-            }
+            .padding(22)
+            .frame(width: 500)
         }
-        .confirmationDialog(
-            "确认删除项目中的活跃会话？",
-            isPresented: $confirmActiveProjectTrash,
-            titleVisibility: .visible
-        ) {
-            Button("仍然删除全部会话", role: .destructive) {
-                if let project = pendingProject {
-                    appState.moveProjectToTrash(projectID: project.id, allowRecentlyActive: true)
-                }
-                pendingProject = nil
+        .disabled(appState.managingSources)
+        .overlay {
+            if appState.managingSources {
+                ProgressView("正在校验并处理会话，请勿退出…")
+                    .padding(22)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             }
-            Button("取消", role: .cancel) { pendingProject = nil }
-        } message: {
-            Text("该项目有 \(projectActiveCount) 个会话可能仍被 Claude 写入。强制移动可能中断当前会话。")
         }
     }
 
@@ -202,31 +155,10 @@ struct MainWindowView: View {
             .zIndex(1)
     }
 
-    private var projectTrashTitle: String {
-        if let project = pendingProject {
-            return "删除项目「\(project.name)」的全部会话？"
-        }
-        return "删除项目全部会话？"
-    }
-
-    private var projectActiveCount: Int {
-        guard let project = pendingProject else { return 0 }
-        return appState.editableSessions(inProject: project.id).filter(\.isRecentlyActive).count
-    }
-
-    private var selectionCanEdit: Bool {
-        appState.selectedSessions.contains(where: \.canEditSource)
-    }
-
-    private func activeCount(in ids: [String]) -> Int {
-        let idSet = Set(ids)
-        return appState.sessions.filter { idSet.contains($0.id) && $0.isRecentlyActive }.count
-    }
-
     @ViewBuilder
     private func projectContextMenu(for project: ProjectGroup) -> some View {
         let count = appState.sessionCount(inProject: project.id)
-        let editable = appState.editableSessions(inProject: project.id)
+        let editable = appState.sessions(inProject: project.id)
         let editableCount = editable.count
         let editableSize = editable.reduce(Int64(0)) { $0 + $1.byteSize }
         let archivedCount = editable.filter(\.isArchived).count
@@ -250,7 +182,7 @@ struct MainWindowView: View {
         .disabled(count == 0)
         Divider()
         if activeCount > 0 {
-            Button("归档该项目的 Claude 会话（\(activeCount)）") {
+            Button("归档该项目会话（\(activeCount)）") {
                 appState.setArchived(projectID: project.id, archived: true)
             }
         }
@@ -260,9 +192,9 @@ struct MainWindowView: View {
             }
         }
         Divider()
-        Button("删除该项目的 Claude 会话（\(editableCount) · \(ByteCountFormatter.string(fromByteCount: editableSize, countStyle: .file))）", role: .destructive) {
-            pendingProject = project
-            confirmProjectTrash = true
+        Button("隐藏该项目的会话") { appState.setHidden(editable, hidden: true) }
+        Button("移入回收站（\(editableCount) · \(LibraryStyle.size(editableSize))）…", role: .destructive) {
+            trashRequest = TrashRequest(records: editable, project: project.path)
         }
         .disabled(editableCount == 0)
     }
@@ -273,7 +205,7 @@ struct MainWindowView: View {
             EmptyPane(
                 symbol: "trash",
                 title: "回收站",
-                message: "会话保留 \(settingsStore.settings.trashRetentionDays) 天。可在左侧恢复会话，永久删除后将无法找回。"
+                message: "Claude 会话保留 \(settingsStore.settings.trashRetentionDays) 天。其他来源只手动清理。恢复前请退出对应客户端，遇到冲突不会覆盖。"
             )
         } else if appState.effectiveSelectionIDs.count > 1 {
             multiSelectDetail
@@ -306,7 +238,7 @@ struct MainWindowView: View {
                 Spacer()
                 IconControl("清除选择", "xmark") { appState.clearSelection() }
             }
-            Text("共 \(LibraryStyle.size(total))  ·  \(editableSelectionIDs.count) 个可编辑")
+            Text("共 \(LibraryStyle.size(total))  ·  跨平台整理")
                 .foregroundStyle(LibraryStyle.muted)
             HStack {
                 Menu("批量导出") {
@@ -316,16 +248,15 @@ struct MainWindowView: View {
                 }
                 .fixedSize()
                 Menu("整理") {
-                    Button("归档 Claude 会话") { appState.archiveSelection() }
-                    Button("取消归档 Claude 会话") { appState.archiveSelection(archived: false) }
+                    Button("归档会话") { appState.archiveSelection() }
+                    Button("取消归档会话") { appState.archiveSelection(archived: false) }
                     Divider()
+                    Button("仅在 Threadmark 隐藏") { appState.setHidden(items, hidden: true) }
                     Button("移入回收站…", role: .destructive) {
-                        pendingTrashIDs = editableSelectionIDs
-                        confirmTrash = true
+                        trashRequest = TrashRequest(records: items)
                     }
                 }
                 .fixedSize()
-                .disabled(!selectionCanEdit)
             }
             Divider()
             ScrollView {
@@ -370,33 +301,43 @@ struct MainWindowView: View {
         Button(session.isFavorite ? "取消收藏" : "收藏") {
             appState.toggleFavorite(sessionID: session.id)
         }
-        if session.canEditSource {
-            Button(session.isArchived ? "取消归档" : "归档") {
-                appState.setArchived(sessionID: session.id, archived: !session.isArchived)
-            }
-            Button("重命名…") {
-                appState.selectOnly(session.id)
-                renameText = session.displayTitle
-                showRename = true
-            }
-            Divider()
-            if appState.effectiveSelectionIDs.count > 1 {
-                Button("删除选中的 Claude 会话", role: .destructive) {
-                    pendingTrashIDs = editableSelectionIDs
-                    confirmTrash = true
-                }
-                Button("导出选中 Zip…") { appState.exportSelection(format: .zipBundle) }
-            } else {
-                Button("移入回收站", role: .destructive) {
-                    pendingTrashIDs = [session.id]
-                    confirmTrash = true
-                }
-            }
+        let suffix = session.canEditSource ? "" : "（本机）"
+        Button((session.isArchived ? "取消归档" : "归档") + suffix) {
+            appState.setArchived(sessionID: session.id, archived: !session.isArchived)
         }
-    }
-
-    private var editableSelectionIDs: [String] {
-        appState.selectedSessions.filter(\.canEditSource).map(\.id)
+        Button("重命名" + suffix + "…") {
+            renaming = session
+            renameText = session.displayTitle
+            showRename = true
+        }
+        if !session.canEditSource {
+            Button("恢复来源标题与归档状态") { appState.resetOrganization(session) }
+            Menu("写入 \(session.provider.label)…") {
+                Button("同步当前标题…") {
+                    syncTarget = session
+                    syncChange = .title(session.displayTitle)
+                    confirmSync = true
+                }
+                if session.provider != .grok {
+                    Button(session.isArchived ? "同步为已归档…" : "同步为未归档…") {
+                        syncTarget = session
+                        syncChange = .archive(session.isArchived)
+                        confirmSync = true
+                    }
+                }
+            }
+            .disabled(session.isRecentlyActive)
+        }
+        Divider()
+        let multi = appState.selectedIDs.contains(session.id) && appState.selectedIDs.count > 1
+        let targets = multi ? appState.selectedSessions : [session]
+        Button("仅在 Threadmark 隐藏") { appState.setHidden(targets, hidden: true) }
+        Button(multi ? "将选中会话移入回收站…" : "移入回收站…", role: .destructive) {
+            trashRequest = TrashRequest(records: targets)
+        }
+        if multi {
+            Button("导出选中 Zip…") { appState.exportSelection(format: .zipBundle) }
+        }
     }
 }
 

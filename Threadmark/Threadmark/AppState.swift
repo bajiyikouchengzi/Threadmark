@@ -17,6 +17,9 @@ final class AppState: ObservableObject {
         return summary
     }
 
+    @Published private(set) var hiddenSessions: [SessionRecord] = []
+    @Published private(set) var managingSources = false
+    @Published var managementReport: String?
     @Published var trashed: [TrashedSession] = []
     @Published var selectedID: String?
     @Published var selectedIDs: Set<String> = []
@@ -78,25 +81,34 @@ final class AppState: ObservableObject {
     @Published var lastErrors: [String] = []
 
     let settingsStore: SettingsStore
-    private let indexStore = IndexStore()
-    private let overlayStore = OverlayStore()
-    private let trashService = TrashService()
+    private let indexStore: IndexStore
+    private let overlayStore: OverlayStore
+    private let trashService: TrashService
     private var searchIDs: Set<String>? = nil
     private let watcher = SessionWatcher()
     private var scanAgain = false
     private var notifyOnFinish = false
     private var scanTask: Task<Void, Never>?
 
-    init(settingsStore: SettingsStore) {
+    init(
+        settingsStore: SettingsStore,
+        indexStore: IndexStore = IndexStore(),
+        overlayStore: OverlayStore = OverlayStore(),
+        trashService: TrashService = TrashService()
+    ) {
+        self.indexStore = indexStore
+        self.overlayStore = overlayStore
+        self.trashService = trashService
         self.settingsStore = settingsStore
         usage = UsageStore(index: indexStore)
         useFullTextSearch = settingsStore.settings.enableFullTextSearch
         // Load cached index for instant UI, then refresh.
         let cached = indexStore.allSessions().map { applyOverlay($0) }
-        sessions = cached
+        splitHidden(cached)
         usage.reload(cached)
-        trashed = trashService.list()
-        trashService.purgeExpired(retentionDays: settingsStore.settings.trashRetentionDays)
+        if !AppPaths.testing {
+            trashService.purgeExpired(retentionDays: settingsStore.settings.trashRetentionDays)
+        }
         trashed = trashService.list()
         watcher.onChange = { [weak self] in
             guard let self else { return }
@@ -178,8 +190,10 @@ final class AppState: ObservableObject {
             parts.append(archived ? "已归档 \(changed) 项" : "已取消归档 \(changed) 项")
         }
         if skipped > 0 {
-            parts.append("已跳过只读会话 \(skipped) 项")
+            parts.append("未能保存 \(skipped) 项")
         }
+        if changed > 0 { indexRevision += 1 }
+        applySearch()
         statusMessage = parts.isEmpty ? "没有可归档的会话" : parts.joined(separator: "；")
     }
 
@@ -187,8 +201,29 @@ final class AppState: ObservableObject {
         summary.providers[provider, default: 0]
     }
 
-    func editableSessions(inProject projectID: String) -> [SessionRecord] {
-        sessions(inProject: projectID).filter(\.canEditSource)
+    private func splitHidden(_ records: [SessionRecord]) {
+        let hidden = records.filter { overlayStore.overlay(for: $0.id).isHidden == true }
+        let ids = Set(hidden.map(\.id))
+        let shown = records.filter { !ids.contains($0.id) }
+        if sessions != shown { sessions = shown }
+        if hiddenSessions != hidden { hiddenSessions = hidden }
+    }
+
+    func setHidden(_ records: [SessionRecord], hidden: Bool) {
+        guard !managingSources else { return }
+        var failures = 0
+        for record in records {
+            if !overlayStore.update(record.id, mutate: { $0.isHidden = hidden }) { failures += 1 }
+        }
+        splitHidden(sessions + hiddenSessions)
+        indexRevision += 1
+        applySearch()
+        statusMessage = hidden ? "已在本机隐藏，原始记录未变" : "已取消隐藏"
+        if let projectFilter, !sessions.contains(where: { $0.projectID == projectFilter }) {
+            self.projectFilter = nil
+        }
+        if let tagFilter, summary.tagCounts[tagFilter] == nil { self.tagFilter = nil }
+        if failures > 0 { managementReport = "\(failures) 项保存失败，请检查本地数据目录。" }
     }
 
     var visibleSessions: [SessionRecord] {
@@ -246,6 +281,10 @@ final class AppState: ObservableObject {
     // MARK: - Scan / Search
 
     func refresh(fullText: Bool? = nil, rebuild: Bool = false) {
+        guard !managingSources else {
+            if rebuild { notifyOnFinish = true }
+            return
+        }
         scanTask?.cancel()
         scanAgain = false
         let includeBodies = fullText ?? settingsStore.settings.enableFullTextSearch
@@ -290,13 +329,15 @@ final class AppState: ObservableObject {
         guard !Task.isCancelled else { return }
         if saved {
             let loaded = result.sessions.map { applyOverlay($0) }
-            let needsRefresh = loaded != sessions || !changed.isEmpty
-            if loaded != sessions { sessions = loaded }
+            let previous = sessions
+            let previousHidden = hiddenSessions
+            splitHidden(loaded)
+            let needsRefresh = sessions != previous || hiddenSessions != previousHidden || !changed.isEmpty
             if let tagFilter, summary.tagCounts[tagFilter] == nil { self.tagFilter = nil }
             if let selectedID, changed.contains(selectedID) { previewRevision += 1 }
             if needsRefresh {
                 indexRevision += 1
-                usage.reload(sessions, changed: changed)
+                usage.reload(loaded, changed: changed)
                 applySearch()
             }
         }
@@ -395,37 +436,68 @@ final class AppState: ObservableObject {
 
     func rename(sessionID: String, to newTitle: String) {
         guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
-        guard sessions[idx].canEditSource else {
-            statusMessage = "\(sessions[idx].provider.label) 会话是只读的，不能在这里改标题"
-            return
-        }
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        sessions[idx].title = title
-        sessions[idx].titleSource = "user"
-        _ = MetaWriter.updateMeta(at: sessions[idx].metaURL, title: title)
-        overlayStore.update(sessionID) { $0.titleOverride = title }
-        indexStore.upsert(sessions[idx], body: nil)
-        statusMessage = "已重命名"
+        guard !title.isEmpty, !managingSources else { return }
+        let record = sessions[idx]
+        guard updateOrganization(sessionID, change: { $0.titleOverride = title }) else { return }
+        if record.canEditSource {
+            _ = MetaWriter.updateMeta(at: record.metaURL, title: title)
+            sessions[idx].titleSource = "user"
+            indexStore.upsert(sessions[idx], body: nil)
+        }
+        statusMessage = record.canEditSource ? "已重命名" : "已在 Threadmark 中重命名"
     }
 
     @discardableResult
     func setArchived(sessionID: String, archived: Bool, announce: Bool = true) -> Bool {
-        guard let idx = sessions.firstIndex(where: { $0.id == sessionID }) else { return false }
-        guard sessions[idx].canEditSource else {
-            if announce {
-                statusMessage = "\(sessions[idx].provider.label) 会话是只读的，不能在这里归档"
-            }
-            return false
-        }
+        guard !managingSources, let idx = sessions.firstIndex(where: { $0.id == sessionID }),
+              overlayStore.update(sessionID, mutate: { $0.isArchivedOverride = archived }) else { return false }
         sessions[idx].isArchived = archived
-        _ = MetaWriter.updateMeta(at: sessions[idx].metaURL, isArchived: archived)
-        overlayStore.update(sessionID) { $0.isArchivedOverride = archived }
-        indexStore.upsert(sessions[idx], body: nil)
+        if sessions[idx].canEditSource {
+            _ = MetaWriter.updateMeta(at: sessions[idx].metaURL, isArchived: archived)
+            indexStore.upsert(sessions[idx], body: nil)
+        }
         if announce {
             statusMessage = archived ? "已归档" : "已取消归档"
+            indexRevision += 1
+            applySearch()
         }
         return true
+    }
+
+    func resetOrganization(_ record: SessionRecord) {
+        guard !record.canEditSource, !managingSources else { return }
+        if overlayStore.update(record.id, mutate: {
+            $0.titleOverride = nil
+            $0.isArchivedOverride = nil
+        }) {
+            refresh()
+        } else {
+            managementReport = "恢复原始标题和归档状态失败。"
+        }
+    }
+
+    func sync(_ change: SourceChange, to record: SessionRecord) {
+        guard sessions.contains(record) else {
+            managementReport = "会话发生变化，请刷新后重试。"
+            return
+        }
+        let store = overlayStore
+        manage { _, settings in
+            do {
+                try change.apply(to: record, settings: settings)
+                let saved = store.update(record.id) { overlay in
+                    switch change {
+                    case .archive: overlay.isArchivedOverride = nil
+                    case .title: overlay.titleOverride = nil
+                    }
+                }
+                AuditLog.write("metadata.sync provider=\(record.provider.rawValue) id=\(record.id)")
+                return [saved ? "来源已更新，正在刷新会话。" : "来源已更新，但本机覆盖层保存失败。"]
+            } catch {
+                return ["来源同步未完成：\(error.localizedDescription)"]
+            }
+        }
     }
 
     func toggleFavorite(sessionID: String) {
@@ -453,55 +525,51 @@ final class AppState: ObservableObject {
         }
         sessions[index] = applyOverlay(sessions[index])
         if let tagFilter, summary.tagCounts[tagFilter] == nil { self.tagFilter = nil }
+        indexRevision += 1
         applySearch()
         statusMessage = "已保存到本机"
         return true
     }
 
-    func moveToTrash(ids: [String], allowRecentlyActive: Bool = false) {
-        var freed: Int64 = 0
-        var movedCount = 0
-        var skippedActive = 0
-        var skippedReadOnly = 0
-        var failures: [String] = []
-        for id in ids {
-            guard let idx = sessions.firstIndex(where: { $0.id == id }) else { continue }
-            let session = sessions[idx]
-            if !session.canEditSource {
-                skippedReadOnly += 1
-                continue
-            }
-            if session.isRecentlyActive && !allowRecentlyActive {
-                skippedActive += 1
-                continue
-            }
-            do {
-                _ = try trashService.moveToTrash(session)
-                freed += session.byteSize
-                movedCount += 1
-                sessions.remove(at: idx)
-                indexStore.delete(id: id)
-                selectedIDs.remove(id)
-                if selectedID == id { selectedID = selectedIDs.first }
-            } catch {
-                failures.append("\(session.displayTitle): \(error.localizedDescription)")
-            }
+    // 在后台串行处理文件和数据库；扫描、监听和二次点击都不得插入事务中间。
+    private func manage(_ operation: @escaping @Sendable (TrashService, AppSettings) -> [String]) {
+        guard !managingSources else { return }
+        managingSources = true
+        let running = scanTask
+        running?.cancel()
+        isScanning = false
+        let service = trashService
+        let settings = settingsStore.settings
+        Task {
+            await running?.value
+            let result = await Task.detached(priority: .userInitiated) {
+                operation(service, settings)
+            }.value
+            trashed = service.list()
+            managingSources = false
+            managementReport = result.joined(separator: "\n")
+            refresh(rebuild: notifyOnFinish)
         }
-        trashed = trashService.list()
-        // 防止移动前启动的扫描在回收后把旧会话重新写回列表。
-        if movedCount > 0 {
-            indexRevision += 1
-            usage.reload(sessions)
-            if isScanning { refresh() }
+    }
+
+    func moveToTrash(_ records: [SessionRecord]) {
+        // 确认框持有固定快照，不在用户确认后重新扩大到整个项目。
+        let current = Set(sessions)
+        manage { service, settings in
+            var count = 0
+            var failures: [String] = []
+            for record in records {
+                do {
+                    guard current.contains(record) else { throw ManagementError("会话已改变，请刷新后重试。") }
+                    guard !record.isRecentlyActive else { throw ManagementError.active }
+                    try service.moveToTrash(record, settings: settings)
+                    count += 1
+                } catch {
+                    failures.append("\(record.provider.label) · \(record.displayTitle)：\(error.localizedDescription)")
+                }
+            }
+            return ["已移入回收站 \(count) 项，未处理 \(failures.count) 项。"] + failures
         }
-        var parts: [String] = []
-        if movedCount > 0 {
-            parts.append("已移入回收站 \(movedCount) 项 · 约 \(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file))")
-        }
-        if skippedActive > 0 { parts.append("已跳过活跃会话 \(skippedActive) 项") }
-        if skippedReadOnly > 0 { parts.append("已跳过只读会话 \(skippedReadOnly) 项") }
-        if !failures.isEmpty { parts.append("失败 \(failures.count) 项：\(failures.joined(separator: "；"))") }
-        statusMessage = parts.isEmpty ? "没有可删除的会话" : parts.joined(separator: "；")
     }
 
     func exportSelection(format: ExportFormat) {
@@ -539,34 +607,8 @@ final class AppState: ObservableObject {
         sessions(inProject: projectID).reduce(0) { $0 + $1.byteSize }
     }
 
-    /// Archive / unarchive sessions for one exact normalized project path.
     func setArchived(projectID: String, archived: Bool) {
-        let items = editableSessions(inProject: projectID)
-        let ids = items.map(\.id)
-        let name = sessions(inProject: projectID).first?.projectName ?? URL(fileURLWithPath: projectID).lastPathComponent
-        guard !ids.isEmpty else {
-            statusMessage = "项目「\(name)」下没有可归档的 Claude 会话"
-            return
-        }
-        setArchived(ids: ids, archived: archived)
-        statusMessage = archived
-            ? "已归档项目「\(name)」的 \(ids.count) 个会话"
-            : "已取消归档项目「\(name)」的 \(ids.count) 个会话"
-    }
-
-    /// Move every session in a project into the app trash.
-    func moveProjectToTrash(projectID: String, allowRecentlyActive: Bool = false) {
-        let items = editableSessions(inProject: projectID)
-        let ids = items.map(\.id)
-        let name = sessions(inProject: projectID).first?.projectName ?? URL(fileURLWithPath: projectID).lastPathComponent
-        guard !ids.isEmpty else {
-            statusMessage = "项目「\(name)」下没有可删除的 Claude 会话"
-            return
-        }
-        moveToTrash(ids: ids, allowRecentlyActive: allowRecentlyActive)
-        if projectFilter == projectID && sessions(inProject: projectID).isEmpty {
-            projectFilter = nil
-        }
+        setArchived(ids: sessions(inProject: projectID).map(\.id), archived: archived)
     }
 
     func exportProject(projectID: String, format: ExportFormat) {
@@ -588,32 +630,34 @@ final class AppState: ObservableObject {
     }
 
     func restoreFromTrash(id: String) {
-        do {
-            try trashService.restore(id)
-            trashed = trashService.list()
-            refresh()
-            statusMessage = "已恢复，正在刷新列表…"
-        } catch {
-            statusMessage = error.localizedDescription
+        guard !(sessions + hiddenSessions).contains(where: { $0.id == id }) else {
+            managementReport = "已有同 ID 会话，未覆盖现有数据。"
+            return
+        }
+        manage { service, settings in
+            do {
+                try service.restore(id, settings: settings)
+                return ["已恢复会话，正在刷新索引。"]
+            } catch {
+                return ["恢复失败，备份已保留：\(error.localizedDescription)"]
+            }
         }
     }
 
-    func purgeTrash(id: String) {
-        do {
-            try trashService.purge(id)
-            trashed = trashService.list()
-            statusMessage = "已永久删除"
-        } catch {
-            statusMessage = error.localizedDescription
+    func purgeTrash(_ records: [TrashedSession]) {
+        manage { service, _ in
+            var failures: [String] = []
+            let existing = Set(service.list())
+            for item in records {
+                do {
+                    guard existing.contains(item) else { throw TrashError.notFound }
+                    try service.purge(item.id)
+                } catch {
+                    failures.append("\(item.original.displayTitle)：\(error.localizedDescription)")
+                }
+            }
+            return ["已清理 \(records.count - failures.count) 项，失败 \(failures.count) 项。"] + failures
         }
-    }
-
-    func emptyTrash() {
-        for item in trashService.list() {
-            try? trashService.purge(item.id)
-        }
-        trashed = []
-        statusMessage = "回收站已清空"
     }
 
     // MARK: - Export / Actions

@@ -42,6 +42,13 @@ Scheme 为 `Threadmark`，测试目标为 `ThreadmarkTests`。工程文件由 [p
 
 修改缓存结构时检查 `ScanCache.needsBody` 的版本、旧索引迁移和禁用全文后的清理路径。原始日志、索引和个人覆盖信息的边界见[隐私说明](PRIVACY.md)。
 
+## 会话管理
+
+- `ManagedSource` 根据当前配置和平台布局核对 ID、路径及关联文件，`ManagedBackup` 负责独立副本、摘要和同卷转移。不要用原客户端的永久删除调用代替可恢复流程。
+- `SessionDatabase` 在写事务里处理已适配表的目标行，不替换整个 SQLite 文件。`TrashService` 对五个平台新建的备份使用独立清单，先登记待完成收据，再执行转移与提交。若发生断电或回滚冲突，保留备份并阻止清理。
+- `SourceChange` 只用于用户单独确认的来源写回。默认标题和归档设置使用 `OverlayStore`。隐藏列表与来源索引分离，恢复显示不需要改动原始文件。
+- [ManagedTrashTests](../Threadmark/ThreadmarkTests/ManagedTrashTests.swift) 使用临时目录和合成 SQLite，覆盖五平台往返、混合批量、活动跳过、并发锁、恢复冲突、损坏备份和失败回滚。测试环境禁止启动真实 Codex 客户端。
+
 ## 验证
 
 运行 [scripts/test.sh](../scripts/test.sh)。它先构建测试宿主，再给测试进程设置临时 HOME 和 CFFIXED_USER_HOME，关闭真实来源扫描与监听。**直接启动 Debug 应用或直接在 Xcode 运行宿主测试，不等同于这套隔离流程。** 需要图形会话的 AppKit 测试请在已登录的 Mac 上运行。

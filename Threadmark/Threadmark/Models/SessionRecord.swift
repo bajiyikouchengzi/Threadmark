@@ -37,8 +37,32 @@ enum SessionProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Title, archive, and trash write back into Claude's own files only.
-    var canEditSource: Bool { self == .claude }
+    /// 能否使用原有 Claude 元数据写入器。其他来源使用独立的管理策略。
+    enum Management {
+        case claudeFiles, rollout, directory, sessionRows, conversation
+    }
+
+    var management: Management {
+        switch self {
+        case .claude: return .claudeFiles
+        case .codex: return .rollout
+        case .grok: return .directory
+        case .opencode: return .sessionRows
+        case .antigravity: return .conversation
+        }
+    }
+
+    var canEditSource: Bool { management == .claudeFiles }
+
+    func isEnabled(in settings: AppSettings) -> Bool {
+        switch self {
+        case .claude: return true
+        case .codex: return settings.scanCodex
+        case .grok: return settings.scanGrok
+        case .opencode: return settings.scanOpenCode
+        case .antigravity: return settings.scanAntigravity
+        }
+    }
 
     func storageID(_ nativeID: String) -> String {
         self == .claude ? nativeID : "\(rawValue):\(nativeID)"
@@ -269,4 +293,5 @@ struct TrashedSession: Identifiable, Codable, Hashable {
     var original: SessionRecord
     var trashedAt: Date
     var trashDirectory: URL
+    var managed: ManagedBackup?
 }

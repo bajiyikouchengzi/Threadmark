@@ -3,6 +3,7 @@ import SwiftUI
 struct LibrarySidebar<ProjectMenu: View>: View {
     @EnvironmentObject private var appState: AppState
     @State private var showStorage = false
+    @State private var showHidden = false
     @AppStorage("sidebar.sessions") private var sessionsExpanded = true
     @AppStorage("sidebar.projects") private var projectsExpanded = true
     @AppStorage("sidebar.tags") private var tagsExpanded = true
@@ -82,6 +83,12 @@ struct LibrarySidebar<ProjectMenu: View>: View {
                             }
                             .help(filter == .large ? "大于 1 MB 的会话" : filter.label)
                         }
+                    }
+                    if !appState.hiddenSessions.isEmpty {
+                        row(
+                            "已隐藏", icon: .symbol("eye.slash"),
+                            count: appState.hiddenSessions.count, selected: false
+                        ) { showHidden = true }
                     }
                     section("来源", expanded: $sourcesExpanded)
                     if sourcesExpanded {
@@ -165,6 +172,7 @@ struct LibrarySidebar<ProjectMenu: View>: View {
             }
         }
         .background(LibraryStyle.sidebar)
+        .sheet(isPresented: $showHidden) { HiddenSessionsView() }
     }
 
     private func destination(_ title: String, symbol: String, page: AppState.Page) -> some View {

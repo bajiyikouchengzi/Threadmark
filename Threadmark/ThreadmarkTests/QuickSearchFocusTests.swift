@@ -10,12 +10,17 @@ final class QuickSearchFocusTests: XCTestCase {
         controller.attach(state) {}
 
         for input in ["首次输入", "Reopen"] {
+            // 模拟从应用内打开，等宿主完成前台切换，避免上一次关闭的激活事件抢走焦点。
+            NSApp.activate(ignoringOtherApps: true)
+            for _ in 0..<100 where !NSApp.isActive {
+                try await Task.sleep(for: .milliseconds(20))
+            }
             controller.toggle()
             let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? SearchPanel }.first(where: \.isVisible))
             defer { panel.orderOut(nil) }
 
             // 只等待窗口布局，不替用户点击或指定第一响应者。
-            for _ in 0..<30 where !(panel.firstResponder is NSTextView) {
+            for _ in 0..<100 where !(panel.firstResponder is NSTextView) {
                 try await Task.sleep(for: .milliseconds(20))
             }
             let field = try XCTUnwrap(panel.searchField)

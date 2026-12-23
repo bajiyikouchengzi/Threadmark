@@ -60,15 +60,15 @@ struct SessionDetailView<Actions: View>: View {
                     .minimumScaleFactor(0.8)
                 if !session.canEditSource {
                     ViewThatFits(in: .horizontal) {
-                        Text("只读").fixedSize()
-                        Image(systemName: "lock")
+                        Text("本机整理").fixedSize()
+                        Image(systemName: "tag")
                     }
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(LibraryStyle.muted)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(LibraryStyle.surface, in: RoundedRectangle(cornerRadius: 5))
-                        .help("可以查看、收藏和导出，不修改来源文件")
+                        .help("标题和归档仅本机生效；移入回收站会处理真实来源数据")
                 }
                 Spacer(minLength: 0)
                 IconControl("会话内查找  ⌘F", "magnifyingglass") {
