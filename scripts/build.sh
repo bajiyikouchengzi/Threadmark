@@ -16,6 +16,10 @@ fi
 # 普通源码构建保持离线；只有显式提供发布配置时才引入签名更新框架。
 SPEC="project.yml"
 OPTIONS=()
+if [[ "$CONFIG" == Release ]]; then
+  # Intel 运行器默认可能只编译本机架构，发布构建始终指定通用 macOS 目标。
+  OPTIONS+=(-destination "generic/platform=macOS" "ARCHS=arm64 x86_64" "ONLY_ACTIVE_ARCH=NO")
+fi
 if [[ -n "${THREADMARK_VERSION:-}" || -n "${THREADMARK_BUILD:-}" ]]; then
   if [[ ! "${THREADMARK_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "${THREADMARK_BUILD:-}" =~ ^[1-9][0-9]*$ ]]; then
     echo "发布版本号或构建号无效。" >&2
@@ -63,5 +67,12 @@ xcodebuild \
   build
 
 APP="$DERIVED/Build/Products/$CONFIG/Threadmark.app"
+if [[ "$CONFIG" == Release ]]; then
+  archs=" $(lipo -archs "$APP/Contents/MacOS/Threadmark") "
+  if [[ "$archs" != *" arm64 "* || "$archs" != *" x86_64 "* ]]; then
+    echo "Release 必须同时包含 arm64 和 x86_64，实际架构：$archs" >&2
+    exit 1
+  fi
+fi
 echo "✓ 完成: $APP"
 echo "  运行: open \"$APP\""
