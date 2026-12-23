@@ -1,0 +1,39 @@
+import AppKit
+import XCTest
+@testable import Threadmark
+
+@MainActor
+final class QuickSearchFocusTests: XCTestCase {
+    func testPanelAcceptsTypingWithoutClickAfterOpenAndReopen() async throws {
+        let controller = QuickSearchController()
+        let state = AppState(settingsStore: SettingsStore())
+        controller.attach(state) {}
+
+        for input in ["首次输入", "Reopen"] {
+            controller.toggle()
+            let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? SearchPanel }.first(where: \.isVisible))
+            defer { panel.orderOut(nil) }
+
+            // 只等待窗口布局，不替用户点击或指定第一响应者。
+            for _ in 0..<30 where !(panel.firstResponder is NSTextView) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let field = try XCTUnwrap(panel.searchField)
+            let editor = try XCTUnwrap(panel.firstResponder as? NSTextView)
+            XCTAssertTrue(editor === field.currentEditor())
+            XCTAssertEqual(field.stringValue, "")
+            editor.insertText(input, replacementRange: NSRange(location: 0, length: 0))
+            try await Task.sleep(for: .milliseconds(240))
+            XCTAssertEqual(field.stringValue, input)
+            XCTAssertTrue(panel.firstResponder === editor)
+
+            let escape = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+            ))
+            panel.sendEvent(escape)
+            XCTAssertFalse(panel.isVisible)
+        }
+    }
+}

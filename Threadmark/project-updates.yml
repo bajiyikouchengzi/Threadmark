@@ -1,0 +1,11 @@
+include:
+  - project.yml
+targets:
+  Threadmark:
+    dependencies:
+      - framework: build/SparkleSDK/Sparkle.xcframework
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SIGNED_UPDATES"
