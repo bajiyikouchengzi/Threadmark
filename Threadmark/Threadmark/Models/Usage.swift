@@ -1,71 +1,12 @@
 import Foundation
 
-/// 输入、缓存读取、缓存写入和输出均为互斥计数，推理已包含在输出中。
-struct TokenCounts: Codable, Equatable, Sendable {
-    var input = 0
-    var read = 0
-    var write = 0
-    var output = 0
-
-    var total: Int { input + read + write + output }
-
-    static func += (lhs: inout Self, rhs: Self) {
-        lhs.input += rhs.input
-        lhs.read += rhs.read
-        lhs.write += rhs.write
-        lhs.output += rhs.output
-    }
-
-    func delta(from previous: Self) -> Self {
-        guard total >= previous.total else { return self }
-        return Self(
-            input: max(0, input - previous.input),
-            read: max(0, read - previous.read),
-            write: max(0, write - previous.write),
-            output: max(0, output - previous.output)
-        )
-    }
-}
-
 struct UsageSample: Codable, Equatable, Sendable {
     var date: Date?
     var model: String
     var tokens: TokenCounts
     var reportedUSD: Double?
-}
-
-/// 某些客户端把推理档位写在模型 ID 末尾。保留渠道、版本和产品变体（如 max、build、free）。
-struct ModelIdentity {
-    let base: String
-    let effort: String?
-
-    init(_ raw: String) {
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = #"-(?:tiered-)?(minimal|low|medium|high|xhigh)$"#
-        let family = #"^(?:(?:gemini|claude|gpt|glm|grok|deepseek|kimi)-.+|qwen.+|o[134](?:-.+)?)$"#
-        guard let bare = name.split(separator: "/").last,
-              let range = bare.range(of: suffix, options: [.regularExpression, .caseInsensitive]),
-              bare[..<range.lowerBound].range(of: family, options: [.regularExpression, .caseInsensitive]) != nil else {
-            base = name
-            effort = nil
-            return
-        }
-        base = String(name[..<range.lowerBound])
-        effort = String(name[range].dropFirst()).lowercased()
-    }
-}
-
-struct ModelRate: Codable, Equatable, Sendable {
-    var input: Double
-    var read: Double
-    var write: Double
-    var output: Double
-
-    func estimate(_ tokens: TokenCounts) -> Double {
-        let base = Double(tokens.input) * input + Double(tokens.output) * output
-        let cache = Double(tokens.read) * read + Double(tokens.write) * write
-        return (base + cache) / 1_000_000
-    }
+    // 仅有整段汇总时不能将其当作一次超长请求。
+    var isAggregate: Bool?
 }
 
 struct UsagePoint: Sendable {
@@ -81,7 +22,16 @@ struct UsageTotals {
     var estimated: Double = 0
     var unpriced = 0
     var pricedSamples = 0
+    var requests = 0
+    var aggregates = 0
+    var tieredRequests = 0
+    var tierAdjustment: Double = 0
     var sessions = Set<String>()
+
+    var requestLabel: String {
+        if aggregates == 0 { return requests.formatted() }
+        return requests == 0 ? "—" : "≥ " + requests.formatted()
+    }
 
     var cost: Double { recorded + estimated }
 
@@ -89,10 +39,24 @@ struct UsageTotals {
         let sample = point.sample
         tokens += sample.tokens
         sessions.insert(point.sessionID)
+        // 请求数不依赖价格命中；整段汇总保留用量，不虚构请求。
+        if sample.isAggregate == true {
+            aggregates += 1
+        } else {
+            requests += 1
+        }
         if let amount = sample.reportedUSD {
             recorded += amount
         } else if let rate {
-            estimated += rate.estimate(sample.tokens)
+            let base = rate.flatCost(sample.tokens)
+            if sample.isAggregate != true, let tier = rate.tier(for: sample.tokens) {
+                let actual = tier.rate.flatCost(sample.tokens)
+                estimated += actual
+                tierAdjustment += actual - base
+                tieredRequests += 1
+            } else {
+                estimated += base
+            }
         } else {
             unpriced += sample.tokens.total
             return

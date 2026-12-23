@@ -1,6 +1,6 @@
 import Foundation
 
-/// 所有单价统一为美元 / 百万 Token。快照仅包含公开模型名称和基础文本费率。
+/// 所有单价统一为美元 / 百万 Token。快照仅包含公开模型名称和文本费率及上下文阶梯。
 struct PriceCatalog: Codable, Sendable {
     enum Source: String, Codable, Sendable {
         case bundled
@@ -11,6 +11,7 @@ struct PriceCatalog: Codable, Sendable {
     let source: Source
     let updatedAt: Date
     let rates: [String: ModelRate]
+    var tierSchema: Int?
 
     static let bundled: PriceCatalog = {
         guard let url = Bundle.main.url(forResource: "LiteLLM-prices", withExtension: "plist"),
@@ -61,12 +62,46 @@ struct PriceCatalog: Codable, Sendable {
                   input + output + read + write > 0 else { continue }
             let key = name.lowercased()
             if rates[key] == nil || name == key {
-                rates[key] = ModelRate(input: input, read: read, write: write, output: output)
+                var rate = ModelRate(input: input, read: read, write: write, output: output)
+                // 限定完整字段名，排除批处理、优先服务、缓存时长等不同计价维度。
+                let prefix = "input_cost_per_token_above_"
+                let suffix = "k_tokens"
+                var tiers: [ModelRate.Tier] = []
+                for field in fields.keys where field.hasPrefix(prefix) && field.hasSuffix(suffix) {
+                    let digits = field.dropFirst(prefix.count).dropLast(suffix.count)
+                    guard let k = Int(digits), (1...1_000_000).contains(k), String(k) == digits else { continue }
+                    let tail = "_above_\(k)k_tokens"
+                    guard let tierInput = price(field) else { continue }
+                    let readKey = "cache_read_input_token_cost"
+                    let writeKey = "cache_creation_input_token_cost"
+                    let defaultRead = fields[readKey] == nil ? tierInput : read
+                    let defaultWrite = fields[writeKey] == nil ? tierInput : write
+                    guard let tierOutput = price("output_cost_per_token" + tail, fallback: output),
+                          let tierRead = price(readKey + tail, fallback: defaultRead),
+                          let tierWrite = price(writeKey + tail, fallback: defaultWrite) else { continue }
+                    let prices = ModelRate(input: tierInput, read: tierRead, write: tierWrite, output: tierOutput)
+                    tiers.append(.init(above: k * 1_000, rate: prices))
+                }
+                if !tiers.isEmpty { rate.tiers = tiers.sorted { $0.above < $1.above } }
+                rates[key] = rate
             }
         }
         guard !rates.isEmpty else { throw CatalogError.invalid }
         if source == .github && rates.count < 100 { throw CatalogError.incomplete }
-        return PriceCatalog(source: source, updatedAt: date, rates: rates)
+        return PriceCatalog(source: source, updatedAt: date, rates: rates, tierSchema: 1)
+    }
+
+    // 旧版 GitHub 缓存丢弃了阶梯字段，只对同 ID 且基础费率完全相同的模型补档。
+    // 不覆盖本地导入、手动价格或新版价格库中明确取消的档位。
+    func upgradingLegacyTiers(from bundled: PriceCatalog) -> PriceCatalog {
+        guard source == .github, tierSchema == nil else { return self }
+        var upgraded = rates
+        for (name, candidate) in bundled.rates where candidate.tiers != nil {
+            var flat = candidate
+            flat.tiers = nil
+            if rates[name] == flat { upgraded[name] = candidate }
+        }
+        return PriceCatalog(source: source, updatedAt: updatedAt, rates: upgraded, tierSchema: 1)
     }
 
     func match(_ model: String) -> (name: String, rate: ModelRate)? {
@@ -146,9 +181,20 @@ struct PriceCatalog: Codable, Sendable {
     static func load(_ url: URL) throws -> PriceCatalog {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let book = try PropertyListDecoder().decode(Self.self, from: data)
-        guard !book.rates.isEmpty, book.rates.values.allSatisfy({ rate in
+        func valid(_ rate: ModelRate) -> Bool {
             [rate.input, rate.read, rate.write, rate.output].allSatisfy { $0.isFinite && $0 >= 0 }
-        }) else { throw CatalogError.invalid }
+        }
+        guard !book.rates.isEmpty else { throw CatalogError.invalid }
+        for rate in book.rates.values {
+            guard valid(rate) else { throw CatalogError.invalid }
+            var previous = 0
+            for tier in rate.tiers ?? [] {
+                guard tier.above > previous, tier.rate.tiers == nil, valid(tier.rate) else {
+                    throw CatalogError.invalid
+                }
+                previous = tier.above
+            }
+        }
         return book
     }
 

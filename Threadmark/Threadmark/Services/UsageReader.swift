@@ -158,7 +158,8 @@ struct UsageReader {
             for (name, item) in models {
                 reader.add(UsageSample(
                     date: when, model: name, tokens: Self.counts(item, inclusive: true),
-                    reportedUSD: Self.amount(item) ?? (models.count == 1 ? Self.amount(row) : nil)
+                    reportedUSD: Self.amount(item) ?? (models.count == 1 ? Self.amount(row) : nil),
+                    isAggregate: turns.isEmpty
                 ))
             }
         }

@@ -12,8 +12,8 @@
    ```bash
    git switch main
    git pull --ff-only
-   git tag -a v0.4.1 -m "Threadmark v0.4.1"
-   git push origin v0.4.1
+   git tag -a v0.4.2 -m "Threadmark v0.4.2"
+   git push origin v0.4.2
    ```
 
 3. 在 [Actions → Release](https://github.com/bajiyikouchengzi/Threadmark/actions/workflows/release.yml) 查看进度。仅接受 `v主版本.次版本.修订号`，不接受前导零、预发布后缀或不高于当前 Latest 的版本。标签必须指向 `main` 上已有的提交。
@@ -42,7 +42,7 @@
 从仓库根目录运行下列命令，只生成本机测试版本，不创建 Git 标签或 Release：
 
 ```bash
-export THREADMARK_VERSION=0.4.0 THREADMARK_BUILD=7
+export THREADMARK_VERSION=0.4.1 THREADMARK_BUILD=8
 export THREADMARK_FEED_URL=https://github.com/bajiyikouchengzi/Threadmark/releases/latest/download/appcast.xml
 export THREADMARK_PUBLIC_KEY="$(cat Threadmark/sparkle.pub)"
 ./scripts/build.sh Release

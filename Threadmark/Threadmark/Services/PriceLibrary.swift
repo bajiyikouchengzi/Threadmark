@@ -12,7 +12,7 @@ final class PriceLibrary: ObservableObject {
 
     init(cacheURL: URL = AppPaths.supportRoot.appendingPathComponent("LiteLLM-prices.plist")) {
         self.cacheURL = cacheURL
-        catalog = (try? PriceCatalog.load(cacheURL)) ?? .bundled
+        catalog = (try? PriceCatalog.load(cacheURL))?.upgradingLegacyTiers(from: .bundled) ?? .bundled
     }
 
     /// 仅响应手动操作。使用固定地址下载整份公开价格表，不传递会话或模型列表。

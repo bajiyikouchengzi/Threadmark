@@ -57,11 +57,11 @@ Scheme 为 `Threadmark`，测试目标为 `ThreadmarkTests`。工程文件由 [p
 
 ## 更新价格快照
 
-随附离线快照从 [LiteLLM 固定版本](https://github.com/BerriAI/litellm/blob/920ab0e7fd924fc1bd1d88362be46276481cdc81/model_prices_and_context_window.json) 提取，保留 4,743 条文本单价。由 Berri AI 提供，见 [许可文件](../Threadmark/Threadmark/LiteLLM-LICENSE.txt)。维护者可在仓库根目录重新生成：
+随附离线快照从 [LiteLLM 固定版本](https://github.com/BerriAI/litellm/blob/920ab0e7fd924fc1bd1d88362be46276481cdc81/model_prices_and_context_window.json) 提取，保留 4,743 条文本单价，其中 418 条含长上下文阶梯。由 Berri AI 提供，见 [许可文件](../Threadmark/Threadmark/LiteLLM-LICENSE.txt)。维护者可在仓库根目录重新生成：
 
 ```bash
 mkdir -p Threadmark/build
-swiftc Threadmark/Threadmark/Models/{PriceCatalog,Usage,Billing,SessionRecord}.swift \
+swiftc Threadmark/Threadmark/Models/{PriceCatalog,ModelRate}.swift \
   scripts/PriceSnapshot.swift -o Threadmark/build/price-snapshot
 Threadmark/build/price-snapshot model_prices_and_context_window.json \
   2026-12-23T01:19:27Z Threadmark/Threadmark/LiteLLM-prices.plist

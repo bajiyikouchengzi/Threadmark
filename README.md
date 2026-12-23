@@ -41,10 +41,10 @@ Threadmark 是一款原生 macOS 会话管理工具，把 **Claude Code / Deskto
 <details>
 <summary>如何核对下载文件？</summary>
 
-下载同一 Release 中的 DMG 和同名 `.dmg.sha256`，在下载目录运行以下命令（以 v0.4.0 为例）：
+下载同一 Release 中的 DMG 和同名 `.dmg.sha256`，在下载目录运行以下命令（以 v0.4.1 为例）：
 
 ```bash
-shasum -a 256 -c Threadmark-0.4.0.dmg.sha256
+shasum -a 256 -c Threadmark-0.4.1.dmg.sha256
 ```
 
 应显示 `OK`。若校验失败或系统报告恶意软件，请停止安装。`appcast.xml` 供 Sparkle 读取，不需要手动安装。
@@ -89,7 +89,7 @@ in:assistant regex:yes -- HTTP\s+5[0-9]{2}
 
 ### 总览与费用
 
-点击热力图中的活跃日查看当天的模型明细。费用优先采用日志金额，缺失时按本地价格库估算；未知价格单独列为「未计价」，不当作免费。支持模型映射、渠道倍率及手动人民币汇率。[如何核对费用 →](docs/PRICING.md)
+点击热力图中的活跃日查看当天的模型明细。费用优先采用日志金额，缺失时按本地价格库估算；未知价格单独列为「未计价」，不当作免费。支持请求数、缓存命中率、长上下文阶梯计价、模型映射、渠道倍率和 Magpie 请求 CSV 对账。[如何核对费用 →](docs/PRICING.md)
 
 | 近期活动与用量热力图 | 用量与费用 · 深色外观 |
 | :---: | :---: |

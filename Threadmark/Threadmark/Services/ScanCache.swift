@@ -64,7 +64,7 @@ final class ScanCache {
         // 版本变化触发一次旧索引升级，之后在同一事务内复用正文与用量快照。
         var version = "v5:" + stamp
         if record.provider == .grok, let meta = record.metaURL {
-            version += ":" + Self.stamp(meta.deletingLastPathComponent().appendingPathComponent("usage.json"))
+            version += ":aggregate-v1:" + Self.stamp(meta.deletingLastPathComponent().appendingPathComponent("usage.json"))
         }
         if record.transcriptURL?.path.hasSuffix(".zst") == true {
             version += BinaryLocator.zstd == nil ? ":missing" : ":zstd"

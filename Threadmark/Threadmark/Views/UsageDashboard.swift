@@ -5,11 +5,28 @@ struct UsageDashboard: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var usage: UsageStore
     @Binding var filter: UsageFilter
-    @State private var byCost = false
+    private enum Metric: String, CaseIterable {
+        case tokens = "Token"
+        case requests = "请求数"
+        case hitRate = "命中率"
+        case cost = "费用"
+
+        func value(_ row: UsageTotals) -> Double {
+            switch self {
+            case .tokens: return Double(row.tokens.total)
+            case .requests: return Double(row.requests)
+            case .hitRate: return row.tokens.hitRate ?? -1
+            case .cost: return row.cost
+            }
+        }
+    }
+
+    @State private var metricType = Metric.tokens
     @State private var hovered: Date?
     @State private var loading = true
     @State private var editPrices = false
     @State private var editBilling = false
+    @State private var compareMagpie = false
     @State private var report = UsageReport(points: [], filter: UsageFilter(), overrides: [:])
 
     private struct ReportKey: Equatable {
@@ -45,7 +62,7 @@ struct UsageDashboard: View {
                         trend
                         breakdown
                     }
-                    Text("仅统计本地可读的用量记录。优先使用日志返回的美元金额，其余按参考价估算。订阅、阶梯价格、工具费用与折扣可能产生差异，结果不是账单。")
+                    Text("请求数按去重后的本地用量记录统计，不含未写入日志的后台调用和失败重试。日志金额优先，其余按单次请求的上下文档位估算，不代表实际账单。")
                         .font(.callout)
                         .foregroundStyle(LibraryStyle.muted)
                         .lineSpacing(3)
@@ -63,6 +80,9 @@ struct UsageDashboard: View {
                 library: usage.library, models: models,
                 overrides: usage.overrides, mappings: usage.mappings, save: usage.savePrices
             )
+        }
+        .sheet(isPresented: $compareMagpie) {
+            MagpieComparison(local: report.total, range: report.range, billing: billing)
         }
         .sheet(isPresented: $editBilling) {
             BillingEditor(settings: usage.billing, models: models, save: usage.saveBilling)
@@ -96,6 +116,12 @@ struct UsageDashboard: View {
                 Text("用量与费用").font(.system(size: 23, weight: .bold))
                 if appState.isScanning || loading { ProgressView().controlSize(.small) }
                 Spacer()
+                if filter.provider == .codex {
+                    Button("Magpie 对账…") { compareMagpie = true }
+                        .buttonStyle(ActionStyle())
+                        .disabled(loading || filter.project != nil || filter.model != nil)
+                        .help("选择全部模型、全部项目后，按当前时段对比 Magpie 请求 CSV")
+                }
                 Button { editBilling = true } label: {
                     Label("计费设置 · \(billing.currency.rawValue)", systemImage: "banknote")
                 }
@@ -148,14 +174,24 @@ struct UsageDashboard: View {
         let total = report.total
         let tokens = total.tokens
         return VStack(alignment: .leading, spacing: 13) {
-            HStack(spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
                 metric(
                     "总 Token", tokens.total.compactTokens, "\(total.sessions.count) 个会话",
                     "square.stack.3d.up", LibraryStyle.accent
                 )
                 metric(
+                    "请求数", total.requestLabel,
+                    total.aggregates > 0 ? "另有 \(total.aggregates) 条汇总，次数未知" : "按有效用量记录去重",
+                    "arrow.up.arrow.down", SessionProvider.codex.tint
+                )
+                metric(
+                    "已计价费用", billing.cost(total),
+                    "记录 \(billing.money(total.recorded)) · 估算 \(billing.money(total.estimated))",
+                    billing.currency == .usd ? "dollarsign.circle" : "yensign.circle", LibraryStyle.gold
+                )
+                metric(
                     "普通输入", tokens.input.compactTokens, "输出 \(tokens.output.compactTokens)",
-                    "arrow.left.arrow.right", SessionProvider.codex.tint
+                    "text.alignleft", SessionProvider.codex.tint
                 )
                 metric(
                     "缓存 Token", (tokens.read + tokens.write).compactTokens,
@@ -163,10 +199,18 @@ struct UsageDashboard: View {
                     "cylinder", SessionProvider.opencode.tint
                 )
                 metric(
-                    "已计价费用", billing.cost(total),
-                    "记录 \(billing.money(total.recorded)) · 估算 \(billing.money(total.estimated))",
-                    billing.currency == .usd ? "dollarsign.circle" : "yensign.circle", LibraryStyle.gold
+                    "缓存命中率", tokens.hitRateLabel, "缓存读取 / 全部输入",
+                    "gauge.with.dots.needle.67percent", Color.teal
                 )
+                .help("缓存读取 ÷（普通输入 + 缓存读取 + 缓存写入），不含输出")
+            }
+            if total.tieredRequests > 0 {
+                Label(
+                    "长上下文计价 \(total.tieredRequests.formatted()) 次 · 相对基础价差额 \(billing.money(total.tierAdjustment))，已计入估算。",
+                    systemImage: "chart.bar.xaxis"
+                )
+                .font(.callout)
+                .foregroundStyle(LibraryStyle.muted)
             }
             if total.unpriced > 0 {
                 Label("另有 \(total.unpriced.formatted()) Token 缺少单价，未计入费用。可在「模型单价」中映射到价格库。", systemImage: "info.circle")
@@ -207,20 +251,22 @@ struct UsageDashboard: View {
                         .minimumScaleFactor(0.75)
                 }
                 Spacer()
-                Picker("指标", selection: $byCost) {
-                    Text("Token").tag(false)
-                    Text("费用 \(billing.currency.rawValue)").tag(true)
+                Picker("指标", selection: $metricType) {
+                    ForEach(Metric.allCases, id: \.self) { metric in
+                        Text(metric.rawValue).tag(metric)
+                    }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 164)
+                .frame(width: 258)
             }
-            if byCost && report.total.pricedSamples == 0 {
-                Text("所选记录暂无费用或单价")
+            let data = segments
+            if data.isEmpty {
+                Text("所选记录暂无可显示的\(metricType.rawValue)趋势")
                     .foregroundStyle(LibraryStyle.muted)
                     .frame(maxWidth: .infinity, minHeight: 162)
             } else {
-                chart
+                chart(data)
             }
         }
         .padding(18)
@@ -237,27 +283,51 @@ struct UsageDashboard: View {
     private var segments: [Segment] {
         report.timeline.keys.sorted().flatMap { date -> [Segment] in
             guard let row = report.timeline[date] else { return [] }
-            if byCost {
+            switch metricType {
+            case .requests:
+                guard row.requests > 0 else { return [] }
+                return [Segment(date: date, label: "请求数", value: Double(row.requests))]
+            case .hitRate:
+                guard let ratio = row.tokens.hitRate else { return [] }
+                return [Segment(date: date, label: "缓存命中率", value: ratio * 100)]
+            case .cost:
+                guard row.pricedSamples > 0 else { return [] }
                 return [
                     Segment(date: date, label: "日志记录", value: row.recorded * billing.conversion),
                     Segment(date: date, label: "参考估算", value: row.estimated * billing.conversion)
                 ]
+            case .tokens:
+                return [
+                    Segment(date: date, label: "输入", value: Double(row.tokens.input)),
+                    Segment(date: date, label: "缓存", value: Double(row.tokens.read + row.tokens.write)),
+                    Segment(date: date, label: "输出", value: Double(row.tokens.output))
+                ]
             }
-            return [
-                Segment(date: date, label: "输入", value: Double(row.tokens.input)),
-                Segment(date: date, label: "缓存", value: Double(row.tokens.read + row.tokens.write)),
-                Segment(date: date, label: "输出", value: Double(row.tokens.output))
-            ]
         }
     }
 
     private func hoverLabel(_ date: Date, _ item: UsageTotals) -> String {
         let stamp = date.formatted(date: .abbreviated, time: report.granularity == .hour ? .shortened : .omitted)
-        let value = byCost ? billing.cost(item) : item.tokens.total.formatted() + " Token"
+        let value: String
+        switch metricType {
+        case .cost: value = billing.cost(item)
+        case .tokens: value = item.tokens.total.formatted() + " Token"
+        case .requests: value = item.requestLabel + " 次请求"
+        case .hitRate: value = item.tokens.hitRateLabel
+        }
         return stamp + "  ·  " + value
     }
 
-    private var chart: some View {
+    private func axisLabel(_ number: Double) -> String {
+        switch metricType {
+        case .cost: return billing.displayAmount(number)
+        case .hitRate: return number.formatted() + "%"
+        case .requests: return number.formatted()
+        case .tokens: return Int(number).compactTokens
+        }
+    }
+
+    private func chart(_ data: [Segment]) -> some View {
         let range = report.range
         let start = range?.lowerBound ?? report.timeline.keys.min() ?? Date()
         let end = range?.upperBound ?? Calendar.current.date(
@@ -265,7 +335,7 @@ struct UsageDashboard: View {
             value: 1,
             to: report.timeline.keys.max() ?? start
         )!
-        return Chart(segments) { item in
+        return Chart(data) { item in
             BarMark(
                 x: .value("日期", item.date, unit: report.granularity),
                 y: .value("用量", item.value)
@@ -279,7 +349,7 @@ struct UsageDashboard: View {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine().foregroundStyle(LibraryStyle.line)
                 if let number = value.as(Double.self) {
-                    AxisValueLabel { Text(byCost ? billing.displayAmount(number) : Int(number).compactTokens) }
+                    AxisValueLabel { Text(axisLabel(number)) }
                 }
             }
         }
@@ -303,7 +373,7 @@ struct UsageDashboard: View {
     private var breakdown: some View {
         let groups = report.groups.sorted {
             if filter.dimension == .day { return $0.key > $1.key }
-            return byCost ? $0.value.cost > $1.value.cost : $0.value.tokens.total > $1.value.tokens.total
+            return metricType.value($0.value) > metricType.value($1.value)
         }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -318,7 +388,7 @@ struct UsageDashboard: View {
             }
             HStack {
                 Text(filter.dimension.rawValue).frame(maxWidth: .infinity, alignment: .leading)
-                columns("输入", "缓存", "输出", "总 Token", "费用 \(billing.currency.rawValue)")
+                columns("请求数", "命中率", "输入", "缓存", "输出", "总 Token", "费用 \(billing.currency.rawValue)")
             }
             .foregroundStyle(LibraryStyle.muted)
             .font(.caption)
@@ -335,8 +405,9 @@ struct UsageDashboard: View {
 
     private func groupRow(_ name: String, _ value: UsageTotals) -> some View {
         let provider = SessionProvider.allCases.first { $0.label == name }
-        let share = byCost ? value.cost / max(0.000001, report.total.cost)
-            : Double(value.tokens.total) / Double(max(report.total.tokens.total, 1))
+        // 命中率是独立比例，不用各组命中率相加作为分母。
+        let share = metricType == .hitRate ? value.tokens.hitRate ?? 0
+            : metricType.value(value) / max(0.000001, metricType.value(report.total))
         return HStack {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
@@ -355,6 +426,8 @@ struct UsageDashboard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             columns(
+                value.requestLabel,
+                value.tokens.hitRateLabel,
                 value.tokens.input.compactTokens,
                 (value.tokens.read + value.tokens.write).compactTokens,
                 value.tokens.output.compactTokens,
@@ -366,13 +439,18 @@ struct UsageDashboard: View {
         .help("\(name) · \(value.tokens.total.formatted()) Token · 记录 \(billing.money(value.recorded))，估算 \(billing.money(value.estimated))，未计价 \(value.unpriced) Token")
     }
 
-    private func columns(_ input: String, _ cache: String, _ output: String, _ total: String, _ amount: String) -> some View {
+    private func columns(
+        _ requests: String, _ hitRate: String, _ input: String, _ cache: String,
+        _ output: String, _ total: String, _ amount: String
+    ) -> some View {
         Group {
-            Text(input).frame(width: 68, alignment: .trailing)
-            Text(cache).frame(width: 68, alignment: .trailing)
-            Text(output).frame(width: 68, alignment: .trailing)
-            Text(total).fontWeight(.semibold).frame(width: 85, alignment: .trailing)
-            Text(amount).frame(width: 85, alignment: .trailing)
+            Text(requests).frame(width: 50, alignment: .trailing)
+            Text(hitRate).frame(width: 58, alignment: .trailing)
+            Text(input).frame(width: 56, alignment: .trailing)
+            Text(cache).frame(width: 56, alignment: .trailing)
+            Text(output).frame(width: 56, alignment: .trailing)
+            Text(total).fontWeight(.semibold).frame(width: 66, alignment: .trailing)
+            Text(amount).frame(width: 76, alignment: .trailing)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.65)

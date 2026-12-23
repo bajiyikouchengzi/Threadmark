@@ -19,12 +19,7 @@ struct BillingSettings: Codable, Equatable, Sendable {
     func adjusted(_ rate: ModelRate?, model: String) -> ModelRate? {
         guard let rate, let channel = Self.channel(model),
               let factor = multipliers[channel] else { return rate }
-        return ModelRate(
-            input: rate.input * factor,
-            read: rate.read * factor,
-            write: rate.write * factor,
-            output: rate.output * factor
-        )
+        return rate.scaled(by: factor)
     }
 
     var conversion: Double {

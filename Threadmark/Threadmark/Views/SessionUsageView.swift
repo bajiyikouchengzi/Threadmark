@@ -63,6 +63,11 @@ struct SessionUsageView: View {
             .minimumScaleFactor(0.6)
             .lineLimit(1)
             Divider()
+            item("请求数", row.requestLabel)
+            item("缓存命中率", row.tokens.hitRateLabel)
+            if row.aggregates > 0 {
+                item("未计次数的汇总", row.aggregates.formatted() + " 条")
+            }
             item("普通输入", row.tokens.input.formatted())
             item("缓存读取", row.tokens.read.formatted())
             item("缓存写入", row.tokens.write.formatted())
@@ -70,6 +75,10 @@ struct SessionUsageView: View {
             Divider()
             item("日志记录", billing.money(row.recorded))
             item("参考估算", billing.money(row.estimated))
+            if row.tieredRequests > 0 {
+                item("长上下文计价", row.tieredRequests.formatted() + " 次")
+                item("阶梯差额（已包含）", billing.money(row.tierAdjustment))
+            }
             if row.unpriced > 0 {
                 item("未计价", row.unpriced.formatted() + " Token")
                     .foregroundStyle(LibraryStyle.gold)
@@ -95,6 +104,7 @@ struct SessionUsageView: View {
                 Text(billing.cost(totals)).monospacedDigit()
             }
             let tokens = totals.tokens
+            Text("请求数 \(totals.requestLabel) · 缓存命中率 \(tokens.hitRateLabel)")
             Text("\(tokens.total.formatted()) Token · 输入 \(tokens.input.formatted()) · 输出 \(tokens.output.formatted())")
             Text("缓存读 \(tokens.read.formatted()) · 写 \(tokens.write.formatted())")
             if totals.unpriced > 0 {

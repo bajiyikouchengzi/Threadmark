@@ -15,6 +15,23 @@ struct PriceEditor: View {
         case manual = "自定义单价"
     }
 
+    private struct TierDraft: Identifiable, Equatable {
+        let id = UUID()
+        var threshold = ""
+        var fields = ["", "", "", ""]
+
+        var tier: ModelRate.Tier? {
+            let values = fields.compactMap { BillingSettings.parseRate($0, allowZero: true) }
+            guard let above = Int(threshold), (1...1_000_000_000).contains(above), values.count == 4 else {
+                return nil
+            }
+            let rate = ModelRate(input: values[0], read: values[1], write: values[2], output: values[3])
+            return .init(above: above, rate: rate)
+        }
+    }
+
+    @State private var drafts: [TierDraft] = []
+    @State private var initialDrafts: [TierDraft] = []
     @State private var name = ""
     @State private var fields = ["", "", "", ""]
     @State private var original = ["", "", "", ""]
@@ -27,6 +44,14 @@ struct PriceEditor: View {
     private var numbers: [Double] {
         fields.compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             .filter { $0.isFinite && $0 >= 0 && $0 <= 1_000_000 }
+    }
+
+    private var tiers: [ModelRate.Tier] {
+        drafts.compactMap(\.tier).sorted { $0.above < $1.above }
+    }
+
+    private var validTiers: Bool {
+        Set(tiers.map(\.above)).count == drafts.count
     }
 
     private var reference: (name: String, rate: ModelRate)? { library.catalog.match(name) }
@@ -47,7 +72,8 @@ struct PriceEditor: View {
         case .mapped:
             return displayedRate != nil && (mappings[name] != target || overrides[name] != nil)
         case .manual:
-            return numbers.count == 4 && (overrides[name] == nil || fields != original)
+            return numbers.count == 4 && validTiers
+                && (overrides[name] == nil || fields != original || drafts != initialDrafts)
         }
     }
 
@@ -74,7 +100,10 @@ struct PriceEditor: View {
                 Text("暂无本机会话用量。可先更新价格库，有用量后再编辑单个模型。")
                     .foregroundStyle(LibraryStyle.muted)
             } else {
-                editor
+                ViewThatFits(in: .vertical) {
+                    editor.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { editor }
+                }
             }
             Divider()
             HStack {
@@ -96,6 +125,7 @@ struct PriceEditor: View {
         }
         .padding(24)
         .frame(width: 554)
+        .frame(maxHeight: min(730, (NSScreen.main?.visibleFrame.height ?? 850) - 100))
         .background(LibraryStyle.list)
         .foregroundStyle(LibraryStyle.ink)
         .tint(LibraryStyle.accent)
@@ -115,8 +145,9 @@ struct PriceEditor: View {
         }
         .onChange(of: target) { saved = false }
         .onChange(of: fields) { saved = false }
+        .onChange(of: drafts) { saved = false }
         .onChange(of: library.catalog.updatedAt) {
-            if mode == .manual && fields == original { fill(displayedRate) }
+            if mode == .manual && fields == original && drafts == initialDrafts { fill(displayedRate) }
         }
     }
 
@@ -241,9 +272,82 @@ struct PriceEditor: View {
                     }
                 }
             }
+            tierEditor
             Text("切换方式并保存后会替换之前的规则。仅调整费用估算，不改动模型名和日志金额。")
                 .foregroundStyle(LibraryStyle.muted)
                 .font(.callout)
+        }
+    }
+
+    @ViewBuilder
+    private var tierEditor: some View {
+        let manual = mode == .manual
+        let rates = displayedRate?.tiers ?? []
+        let count = manual ? drafts.count : rates.count
+        if manual || count > 0 {
+            HStack {
+                Text("长上下文阶梯").font(.callout.weight(.medium))
+                Spacer()
+                if manual {
+                    Button("添加档位") {
+                        drafts.append(TierDraft(fields: fields))
+                    }
+                }
+            }
+            if count > 0 {
+                Text("单次输入（含缓存）超过阈值时，整次按对应档计价。")
+                    .font(.caption)
+                    .foregroundStyle(LibraryStyle.muted)
+                HStack {
+                    Text("超过 Token").frame(width: 94, alignment: .leading)
+                    ForEach(labels, id: \.self) { label in
+                        Text(label).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    if manual { Spacer().frame(width: 22) }
+                }
+                .font(.caption)
+                .foregroundStyle(LibraryStyle.muted)
+                ScrollView {
+                    VStack(spacing: 6) {
+                        if manual {
+                            ForEach($drafts) { $draft in
+                                HStack {
+                                    TextField("如 272000", text: $draft.threshold).frame(width: 94)
+                                    ForEach(0..<4, id: \.self) { index in
+                                        TextField(labels[index], text: $draft.fields[index])
+                                            .multilineTextAlignment(.trailing)
+                                    }
+                                    Button {
+                                        drafts.removeAll { $0.id == draft.id }
+                                    } label: {
+                                        Image(systemName: "minus.circle")
+                                    }
+                                    .buttonStyle(.plain)
+                                    .frame(width: 22)
+                                    .help("移除档位")
+                                }
+                            }
+                        } else {
+                            ForEach(rates, id: \.above) { tier in
+                                HStack {
+                                    Text(tier.above.formatted()).frame(width: 94, alignment: .leading)
+                                    let values = formatted(tier.rate)
+                                    ForEach(0..<4, id: \.self) { index in
+                                        Text(values[index]).frame(maxWidth: .infinity, alignment: .trailing)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .monospacedDigit()
+                }
+                .frame(height: CGFloat(min(3, count)) * (manual ? 30 : 22))
+                if manual && !validTiers {
+                    Text("阈值须为不重复的正整数，四项单价均须为非负数。")
+                        .font(.caption)
+                        .foregroundStyle(LibraryStyle.gold)
+                }
+            }
         }
     }
 
@@ -305,10 +409,14 @@ struct PriceEditor: View {
             mappings[name] = target
         case .manual:
             let values = numbers
-            overrides[name] = ModelRate(input: values[0], read: values[1], write: values[2], output: values[3])
+            overrides[name] = ModelRate(
+                input: values[0], read: values[1], write: values[2], output: values[3],
+                tiers: tiers.isEmpty ? nil : tiers
+            )
         }
         save(overrides, mappings)
         original = fields
+        initialDrafts = drafts
         saved = true
     }
 
@@ -333,6 +441,8 @@ struct PriceEditor: View {
     private func fill(_ rate: ModelRate?) {
         fields = rate == nil ? Array(repeating: "", count: 4) : formatted(rate)
         original = fields
+        drafts = (rate?.tiers ?? []).map { TierDraft(threshold: String($0.above), fields: formatted($0.rate)) }
+        initialDrafts = drafts
     }
 }
 
