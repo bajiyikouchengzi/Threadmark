@@ -1,6 +1,12 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已推送但尚未发布的稳定版标签（例如 v0.4.0）
+        type: string
+        required: true
   push:
     tags:
       - 'v*.*.*'
@@ -15,13 +21,18 @@ permissions:
 
 jobs:
   release:
-    if: github.event.deleted == false
-    runs-on: macos-26
+    if: >-
+      (github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    # 使用标准 Intel 运行器避开 ARM 队列拥塞，打包时仍强制检查两种架构。
+    runs-on: macos-26-intel
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - name: Check out tagged commit
+      - name: Fetch repository and tags
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
@@ -32,10 +43,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor HEAD origin/main
+          # 手动重试也只使用 main 历史中的正式标签，不以工作流所在提交代替发布源码。
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          target="$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$target" = "$(git rev-parse HEAD)"
+          fi
+          git merge-base --is-ancestor "$target" origin/main
+          git checkout --detach "$target"
           previous="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
             --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')"
-          python3 scripts/release-version.py "$GITHUB_REF_NAME" \
+          python3 scripts/release-version.py "$RELEASE_TAG" \
             --run-number "$GITHUB_RUN_NUMBER" --previous "$previous" >> "$GITHUB_ENV"
 
       - name: Install build tools
@@ -67,9 +85,9 @@ jobs:
           cd "Threadmark/build/releases/$THREADMARK_VERSION"
           image="Threadmark-$THREADMARK_VERSION.dmg"
           shasum -a 256 -c "$image.sha256"
-          gh release create "$GITHUB_REF_NAME" "$image" "$image.sha256" appcast.xml \
+          gh release create "$RELEASE_TAG" "$image" "$image.sha256" appcast.xml \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-            --title "Threadmark $GITHUB_REF_NAME" --generate-notes \
+            --title "Threadmark $RELEASE_TAG" --generate-notes \
             --notes "下载 **$image**，打开镜像后将 Threadmark 拖入 Applications。支持 macOS 14+（Apple Silicon 和 Intel）。
 
           应用采用本地签名，尚未经过 Apple Developer ID 签名和公证。首次打开时如果系统提示无法验证开发者，请先确认来自本仓库并核对同名 .sha256 文件，再到「系统设置 → 隐私与安全性 → 安全性」为 Threadmark 选择「仍要打开」。[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
