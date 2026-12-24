@@ -26,7 +26,6 @@ struct UsageDashboard: View {
     @State private var loading = true
     @State private var editPrices = false
     @State private var editBilling = false
-    @State private var compareMagpie = false
     @State private var report = UsageReport(points: [], filter: UsageFilter(), overrides: [:])
 
     private struct ReportKey: Equatable {
@@ -81,9 +80,6 @@ struct UsageDashboard: View {
                 overrides: usage.overrides, mappings: usage.mappings, save: usage.savePrices
             )
         }
-        .sheet(isPresented: $compareMagpie) {
-            MagpieComparison(local: report.total, range: report.range, billing: billing)
-        }
         .sheet(isPresented: $editBilling) {
             BillingEditor(settings: usage.billing, models: models, save: usage.saveBilling)
         }
@@ -116,12 +112,6 @@ struct UsageDashboard: View {
                 Text("用量与费用").font(.system(size: 23, weight: .bold))
                 if appState.isScanning || loading { ProgressView().controlSize(.small) }
                 Spacer()
-                if filter.provider == .codex {
-                    Button("Magpie 对账…") { compareMagpie = true }
-                        .buttonStyle(ActionStyle())
-                        .disabled(loading || filter.project != nil || filter.model != nil)
-                        .help("选择全部模型、全部项目后，按当前时段对比 Magpie 请求 CSV")
-                }
                 Button { editBilling = true } label: {
                     Label("计费设置 · \(billing.currency.rawValue)", systemImage: "banknote")
                 }

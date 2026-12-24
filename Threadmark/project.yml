@@ -38,8 +38,8 @@ targets:
         ENABLE_HARDENED_RUNTIME: true
         DEAD_CODE_STRIPPING: true
         SWIFT_EMIT_LOC_STRINGS: false
-        MARKETING_VERSION: "0.4.1"
-        CURRENT_PROJECT_VERSION: "8"
+        MARKETING_VERSION: "0.4.2"
+        CURRENT_PROJECT_VERSION: "9"
         CODE_SIGN_ENTITLEMENTS: Threadmark/Threadmark.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   ThreadmarkTests:

@@ -113,26 +113,4 @@ final class UsageTierTests: XCTestCase {
         XCTAssertEqual(report.total.tieredRequests, 0)
         XCTAssertEqual(report.total.cost, 0.6, accuracy: 1e-9)
     }
-
-    func testMagpieSeparatesAuxiliaryCallsAndExcludesRetries() throws {
-        let data = Data("""
-            time,agent,kind,status,model,rejected,handed_on,input_tokens,cache_read_tokens,cache_write_tokens,output_tokens,cost_usd,notes
-            2026-12-23T10:00:00+08:00,codex,,200,base,false,false,10,90,0,8,0.11,"a,b"
-            2026-12-23T10:00:00+08:00,codex,,502,base,false,true,10,90,0,8,0.11,
-            2026-12-23T10:00:00+08:00,codex,,499,base,false,false,0,0,0,0,,
-            2026-12-23T10:00:00+08:00,codex,composer_predictions,200,base,false,false,1,8,1,2,0.01,
-            2026-12-23T10:00:00+08:00,codex,,400,base,true,false,10,90,0,8,0.11,
-            2026-12-23T10:00:00+08:00,claude,,200,base,false,false,10,90,0,8,0.11,
-            2026-12-24T00:00:00+08:00,codex,,200,base,false,false,10,90,0,8,0.11,
-            """.utf8)
-        let end = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-24T00:00:00+08:00"))
-        let report = try MagpieUsage.parse(data, range: end.addingTimeInterval(-86_400)..<end)
-        XCTAssertEqual(report.total.requests, 3)
-        XCTAssertEqual(report.total.cost, 0.12, accuracy: 1e-9)
-        XCTAssertEqual(report.cancelled, 1)
-        XCTAssertEqual(report.retries, 1)
-        XCTAssertEqual(report.groups["输入预测"]?.requests, 1)
-        XCTAssertEqual(report.total.tokens.hitRateLabel, "89.09%")
-        XCTAssertThrowsError(try MagpieUsage.parse(Data("agent,name\ncodex,abc".utf8), range: nil))
-    }
 }
